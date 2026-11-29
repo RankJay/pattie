@@ -101,6 +101,8 @@ crates/
 bindings/python/            the Python binding (`pattie` on PyPI), built with maturin
 bindings/javascript/        the Node.js binding (`pattie` on npm), built with napi-rs
 integrations/pipecat/       the Pipecat transport (`pipecat-pattie` on PyPI)
+examples/teams-agent/       example: a Pipecat agent in a Teams meeting, from Docker or Cloudflare
+                            Containers (uses the published packages; not in CI)
 driver/                     the ACX/KMDF driver: shell sources, pattie.inf, project
   vm/                       scripts for the test VM (package, install, probe, trace)
 release/                    make-attestation-cab.ps1 (the .cab for Microsoft signing);

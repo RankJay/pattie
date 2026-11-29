@@ -1,0 +1,131 @@
+"""The two ways the agent talks, behind one shape so `__main__` doesn't care which.
+
+- `RealtimeVoice`: an ElevenLabs Agent (`ELEVENLABS_AGENT_ID`), through the SDK's
+  `AsyncConversation` and `elevenlabs-pattie`'s audio interface.
+- `PipelineVoice`: Pipecat with separate speech-to-text, LLM and text-to-speech, through
+  the Vercel AI Gateway or OpenAI.
+
+Each creates the two Pattie Devices in `__init__`, so they exist (and can be made the
+defaults) before Chromium opens Teams.
+"""
+
+import asyncio
+import contextlib
+from collections.abc import Callable
+from typing import Protocol
+
+from loguru import logger
+from pipecat.pipeline.runner import WorkerRunner
+from pipecat_pattie import PattieTransport, PattieTransportParams
+
+from . import bot, gateway
+from .config import Config
+from .elevenlabs import ElevenLabsAgent
+
+
+class Voice(Protocol):
+    async def start(self) -> None:
+        """Called once the Devices are the defaults, before Teams opens."""
+
+    def admitted(self) -> None:
+        """Called once the organizer lets the agent in."""
+
+    async def stop(self) -> None: ...
+
+    def status(self) -> dict: ...
+
+
+def _stats(device: object) -> dict[str, int] | None:
+    if device is None or getattr(device, "closed", False):
+        return None  # a closed Device has no stats to read
+    stats = getattr(device, "stats", None)
+    if stats is None:
+        return None
+    return {
+        "gap_frames": stats.gap_frames,
+        "overflow_frames": stats.overflow_frames,
+        "buffered_frames": stats.buffered_frames,
+    }
+
+
+class PipelineVoice:
+    def __init__(self, config: Config, on_leave_request: Callable[[], None]) -> None:
+        self._config = config
+        self._transport = PattieTransport(
+            PattieTransportParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+                audio_in_sample_rate=bot.IN_RATE,
+                audio_out_sample_rate=bot.OUT_RATE,
+                mic_name=config.mic_name,
+                speaker_name=config.speaker_name,
+            )
+        )
+        self._worker = bot.build(config, self._transport, on_leave_request=on_leave_request)
+        self._runner = WorkerRunner(handle_sigint=False)
+        self._task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        await self._runner.add_workers(self._worker)
+        self._task = asyncio.create_task(self._runner.run())
+
+    def admitted(self) -> None:
+        asyncio.get_running_loop().create_task(
+            self._worker.queue_frame(bot.greeting(self._config))
+        )
+
+    async def stop(self) -> None:
+        await self._runner.cancel(reason="meeting over")
+        if self._task:
+            await asyncio.gather(self._task, return_exceptions=True)
+
+    def status(self) -> dict:
+        return {
+            "voice": f"pipeline ({self._config.models.provider})" if self._config.models else "",
+            "microphone": _stats(self._transport.microphone),
+            "speaker": _stats(self._transport.speaker),
+            "model_error": gateway.last_error,
+        }
+
+
+class RealtimeVoice:
+    def __init__(self, config: Config, on_leave_request: Callable[[], None]) -> None:
+        # The agent creates its Devices now, through elevenlabs-pattie's audio interface.
+        self._agent = ElevenLabsAgent(config, on_leave_request)
+        self._task: asyncio.Task | None = None
+        self._error: str | None = None
+
+    async def start(self) -> None:
+        pass  # the conversation starts on admission: an ElevenLabs session costs per minute
+
+    def admitted(self) -> None:
+        self._task = asyncio.get_running_loop().create_task(self._converse())
+
+    async def _converse(self) -> None:
+        try:
+            await self._agent.run()
+            logger.info("elevenlabs: conversation closed")
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # reported in /status; the agent stays in the call
+            self._error = f"ElevenLabs: {error}"
+            logger.error(self._error)
+
+    async def stop(self) -> None:
+        # Ending the conversation stops the interface, which closes the Devices.
+        await self._agent.stop()
+        if self._task:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+
+    def status(self) -> dict:
+        interface = self._agent.interface
+        cut = interface.last_interruption
+        return {
+            "voice": "elevenlabs agent",
+            "conversation_id": self._agent.conversation_id,
+            "microphone": _stats(interface.microphone),
+            "speaker": _stats(interface.speaker),
+            "last_interruption_heard_ms": cut.heard_ms if cut else None,
+            "model_error": self._error or self._agent.error,
+        }

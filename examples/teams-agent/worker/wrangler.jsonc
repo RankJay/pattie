@@ -1,0 +1,30 @@
+{
+	// One Durable Object per meeting; each starts its own container from ../image.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "pattie-teams-agent",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-20",
+	"containers": [
+		{
+			"class_name": "MeetingAgent",
+			"scheduling_policy": "durable_object",
+			"images": {
+				"base": {
+					// Built with ../image as the context, the Dockerfile's own folder.
+					"dockerfile": "../image/Dockerfile"
+				}
+			}
+		}
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "MEETING_AGENT", "class_name": "MeetingAgent" }]
+	},
+	"exports": {
+		"MeetingAgent": { "type": "durable-object", "storage": "sqlite" }
+	},
+	"observability": { "enabled": true }
+	// Secrets, set with `npx wrangler secret put <NAME>`:
+	//   ELEVENLABS_AGENT_ID (+ ELEVENLABS_API_KEY), or AI_GATEWAY_API_KEY, or OPENAI_API_KEY
+	//                   passed to the container; the first one set picks how it talks
+	//   JOIN_TOKEN      a bearer token every request to this Worker must carry
+}

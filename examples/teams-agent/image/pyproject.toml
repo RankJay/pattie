@@ -1,0 +1,35 @@
+[project]
+name = "pattie-teams-agent"
+version = "0.1.0"
+description = "Example: a voice agent (ElevenLabs or Pipecat) in a Microsoft Teams meeting, through Pattie Devices"
+requires-python = ">=3.14"
+license = "Apache-2.0"
+dependencies = [
+    "pattie>=0.2",
+    "pipecat-pattie>=0.1",
+    "elevenlabs>=2,<3",
+    "elevenlabs-pattie>=0.1",
+    "pipecat-ai[openai,silero]>=1.16,<2",
+    "playwright>=1.55",
+]
+
+[dependency-groups]
+dev = ["ruff>=0.14", "ty>=0.0.1a30"]
+
+[tool.uv]
+package = false
+# The integrations' own sources point `pattie` at the repo's bindings/python, which would
+# compile the Rust binding in the image. The override takes the published wheel instead.
+override-dependencies = ["pattie>=0.2.1"]
+
+[tool.uv.sources]
+# Not on PyPI yet: the integrations from this repository's main branch.
+pipecat-pattie = { git = "https://github.com/RankJay/pattie", subdirectory = "integrations/pipecat" }
+elevenlabs-pattie = { git = "https://github.com/RankJay/pattie", subdirectory = "integrations/elevenlabs" }
+
+[tool.ruff]
+# The shared rules are in the repo's root ruff.toml.
+extend = "../../../ruff.toml"
+
+[tool.ty.environment]
+python-version = "3.14"
