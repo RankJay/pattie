@@ -1,0 +1,38 @@
+"""The Devices: there as soon as PattieRealtimeAudio is, so a meeting app can be pointed
+at them before the session starts; gone when it's closed."""
+
+import pattie
+import pytest
+from pattie import _testing
+
+from openai_agents_pattie import PattieRealtimeAudio
+
+
+async def test_it_makes_agent_mic_and_agent_speaker(backend: _testing.FakeBackend) -> None:
+    audio = PattieRealtimeAudio(_backend=backend)
+    try:
+        with pytest.raises(pattie.DuplicateName):
+            pattie.Microphone("Agent Mic", _backend=backend)
+        with pytest.raises(pattie.DuplicateName):
+            pattie.Speaker("Agent Speaker", _backend=backend)
+    finally:
+        await audio.aclose()
+
+    assert audio.microphone.closed
+    assert audio.speaker.closed
+    pattie.Microphone("Agent Mic", _backend=backend).close()  # the name is free again
+
+
+async def test_as_a_context_manager_it_closes_on_exit_and_takes_other_names(
+    backend: _testing.FakeBackend,
+) -> None:
+    async with PattieRealtimeAudio(
+        mic_name="Bot Mic", speaker_name="Bot Speaker", _backend=backend
+    ) as audio:
+        with pytest.raises(pattie.DuplicateName):
+            pattie.Microphone("Bot Mic", _backend=backend)
+        with pytest.raises(pattie.DuplicateName):
+            pattie.Speaker("Bot Speaker", _backend=backend)
+
+    assert audio.microphone.closed
+    assert audio.speaker.closed

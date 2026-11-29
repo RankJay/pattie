@@ -20,7 +20,8 @@ runs:
         # No recommends (pipewire-pulse and more): fewer downloads, none of them needed.
         for attempt in 1 2 3; do
           sudo apt-get -o Acquire::Retries=5 update -qq &&
-            sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \n              pipewire pipewire-bin wireplumber dbus && break
+            sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
+              pipewire pipewire-bin wireplumber dbus && break
           [ "$attempt" = 3 ] && exit 1
           sleep 15
         done

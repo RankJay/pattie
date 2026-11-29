@@ -394,6 +394,54 @@ jobs:
           uv sync --upgrade-package pydantic-ai-slim
           uv run --no-sync pytest -q
 
+  openai-agents:
+    name: OpenAI Agents realtime audio (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-2025-vs2026
+          - os: linux
+            runner: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: integrations/openai-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+        with:
+          toolchain: stable
+      - name: Rust toolchain (the version in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: openai-agents
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.14"
+      # Builds the local binding with its Fake backend (pyproject's [tool.uv]).
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ty check
+      # A real RealtimeSession against a local stand-in OpenAI Realtime server.
+      - run: uv run --no-sync pytest -q
+      - name: Against a real, headless PipeWire
+        if: matrix.os == 'linux'
+        uses: ./.github/actions/headless-pipewire
+        with:
+          working-directory: integrations/openai-agents
+          run: PATTIE_PIPEWIRE=1 uv run --no-sync pytest -q tests/test_pipewire.py
+      # The pin allows any 0.x from 0.26: catch a newer SDK that drives the session or its
+      # playback tracker differently.
+      - name: Against the newest openai-agents 0.x
+        if: matrix.os == 'linux'
+        run: |
+          uv sync --upgrade-package openai-agents
+          uv run --no-sync pytest -q
+
   deny:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-24.04
@@ -508,6 +556,7 @@ jobs:
       - elevenlabs
       - livekit
       - pydantic-ai
+      - openai-agents
       - deny
       - driver
       - miri

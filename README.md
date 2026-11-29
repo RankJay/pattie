@@ -39,6 +39,7 @@ that talks to it over shared memory.
 | ElevenLabs Agents | `elevenlabs-pattie`, from this repo for now ([docs](integrations/elevenlabs/README.md)) |
 | LiveKit Agents | `livekit-plugins-pattie`, from this repo for now ([docs](integrations/livekit/README.md)) |
 | Pydantic AI realtime | `pydantic-ai-pattie`, from this repo for now ([docs](integrations/pydantic-ai/README.md)) |
+| OpenAI Agents SDK realtime | `openai-agents-pattie`, from this repo for now ([docs](integrations/openai-agents/README.md)) |
 
 **Linux:** the SDK uses PipeWire, which most desktops already run. No driver.
 
