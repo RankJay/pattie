@@ -17,7 +17,13 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio",
     "Typing :: Typed",
 ]
-dependencies = ["elevenlabs>=2,<3", "pattie>=0.1"]
+dependencies = ["elevenlabs>=2,<3", "pattie>=0.2.1,<0.3"]
+
+[project.urls]
+Homepage = "https://github.com/RankJay/pattie"
+Documentation = "https://github.com/RankJay/pattie/tree/main/integrations/elevenlabs#readme"
+Source = "https://github.com/RankJay/pattie/tree/main/integrations/elevenlabs"
+Issues = "https://github.com/RankJay/pattie/issues"
 
 [dependency-groups]
 dev = ["pytest>=9", "pytest-asyncio>=1", "ruff>=0.14", "ty>=0.0.1a30", "websockets>=13"]

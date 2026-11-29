@@ -1,4 +1,4 @@
-//! End-to-end sample integrity, tier 1 (`.ai/research/e2e-packet-integrity-2026-11-19.md`):
+//! End-to-end sample integrity, tier 1 (`.ai/codebase/sdk/shape.md`):
 //! every frame an app sends reaches the system's side as it was sent, in order,
 //! once, or is counted (Overflow, an interrupt's `discarded_frames`, Gap). Random
 //! scripts of pushes of every size, interrupts, pauses and pull sizes run on the
