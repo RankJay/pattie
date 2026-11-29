@@ -39,7 +39,8 @@ class PattieAudioOutput(AudioOutput):
     def _new_segment(self) -> None:
         # The segment's audio is kept, so a resume can push again what wasn't heard.
         self._audio = bytearray()
-        self._heard_before = 0  # frames heard before the Playout's current content
+        self._heard_before = 0  # frames played before the Playout's current content
+        self._pushed = 0  # frames pushed into the Playout's current content
         self._started = False
         self._flushed = False
         self._paused = False
@@ -52,7 +53,7 @@ class PattieAudioOutput(AudioOutput):
         data = bytes(frame.data)
         self._audio += data
         if not self._paused:
-            self._playout.push(data)
+            self._pushed += self._playout.push(data)
 
     def flush(self) -> None:
         super().flush()
@@ -86,14 +87,20 @@ class PattieAudioOutput(AudioOutput):
             return
         self._paused = True
         self._cancel_finish()
-        self._heard_before += self._playout.interrupt().heard_frames
+        # Not just heard_frames: what was already in the Device (its lead) still plays,
+        # so only the discarded frames are pushed again on resume.
+        cut = self._playout.interrupt()
+        self._heard_before += self._pushed - cut.discarded_frames
+        self._pushed = 0
 
     def resume(self) -> None:
         """Carries on from the frame where pause() stopped."""
         if not self._paused:
             return
         self._paused = False
-        self._playout.push(bytes(self._audio[self._heard_before * _PCM.frame_bytes :]))
+        self._pushed = self._playout.push(
+            bytes(self._audio[self._heard_before * _PCM.frame_bytes :])
+        )
         if self._flushed:
             self._schedule_finish()
 

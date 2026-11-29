@@ -116,8 +116,9 @@ async def test_pause_stops_the_voice_and_resume_continues_where_it_stopped(
 
     # Silent while paused (a 10 ms packet of slack).
     assert during_pause < 500, during_pause
-    # The whole second was heard once: none lost at the cut, none repeated.
-    assert abs(loud(heard) - 48_000) < 1_500, loud(heard)
+    # The whole second was heard once: none lost at the cut, none repeated. Tighter than
+    # the Device's lead (960 frames here, 2,048 on Linux), which once played twice.
+    assert abs(loud(heard) - 48_000) < 500, loud(heard)
     assert not finished.interrupted
     assert abs(finished.playback_position - 1.0) < 0.05, finished.playback_position
 
@@ -150,7 +151,7 @@ async def test_while_paused_new_audio_waits_and_a_flush_stays_open_until_resumed
     assert not_finished_yet, "a paused segment finished before it was resumed"
     assert not finished.interrupted
     assert abs(finished.playback_position - 1.0) < 0.05, finished.playback_position
-    assert abs(loud(heard) - 48_000) < 1_500, loud(heard)
+    assert abs(loud(heard) - 48_000) < 500, loud(heard)  # none of the lead played twice
 
 
 async def test_a_clear_while_paused_reports_what_was_heard_before_the_pause(

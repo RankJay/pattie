@@ -16,8 +16,14 @@ runs:
     - name: Install PipeWire and WirePlumber
       shell: bash
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq pipewire pipewire-bin wireplumber dbus
+        # Ubuntu's mirrors sometimes answer 503: retry each download, then the whole install.
+        # No recommends (pipewire-pulse and more): fewer downloads, none of them needed.
+        for attempt in 1 2 3; do
+          sudo apt-get -o Acquire::Retries=5 update -qq &&
+            sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \n              pipewire pipewire-bin wireplumber dbus && break
+          [ "$attempt" = 3 ] && exit 1
+          sleep 15
+        done
     - name: Run it against a headless PipeWire
       shell: bash
       working-directory: ${{ inputs.working-directory }}
