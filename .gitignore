@@ -12,6 +12,7 @@ assets/launch/
 bindings/python/.venv/
 integrations/pipecat/.venv/
 integrations/elevenlabs/.venv/
+integrations/livekit/.venv/
 .pytest_cache/
 __pycache__/
 *.pyd

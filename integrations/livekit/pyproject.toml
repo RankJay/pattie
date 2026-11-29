@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livekit-plugins-pattie"
+version = "0.1.0"
+description = "A LiveKit Agents plugin for Pattie: the agent's own virtual microphone and speaker, which meeting apps see as real devices"
+readme = "README.md"
+requires-python = ">=3.14"
+license = "Apache-2.0"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Typing :: Typed",
+]
+dependencies = ["livekit-agents>=1.9,<2", "pattie>=0.1"]
+
+[dependency-groups]
+dev = ["pytest>=9", "pytest-asyncio>=1", "ruff>=0.14", "ty>=0.0.1a30"]
+# examples/agent.py: the models it uses (the plugin itself needs none).
+examples = ["livekit-agents[openai,elevenlabs,silero]>=1.9,<2"]
+
+[tool.uv]
+config-settings-package = { pattie = { build-args = "--features fake-backend" } }
+
+[tool.uv.sources]
+# The binding from this repository, built with its Fake backend
+# (pattie._testing) so these tests run without the driver.
+pattie = { path = "../../bindings/python", editable = true }
+
+[tool.hatch.build.targets.wheel]
+# LiveKit's plugin layout: livekit/ and livekit/plugins/ are namespace packages.
+packages = ["src/livekit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+# The shared rules are in the repo's root ruff.toml.
+extend = "../../ruff.toml"
+
+[tool.ruff.lint.isort]
+# This plugin lives inside the livekit namespace; sort all of it as LiveKit's.
+known-third-party = ["livekit"]
+
+[tool.ty.environment]
+python-version = "3.14"

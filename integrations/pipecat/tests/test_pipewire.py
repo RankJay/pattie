@@ -1,6 +1,7 @@
 """The transport against a real PipeWire (Linux): what a pipeline says is what a
-recording of the bot's microphone hears. Opt-in, as the SDK's own PipeWire
-tests are: `PATTIE_PIPEWIRE=1 pytest tests/test_pipewire.py`."""
+recording of the bot's microphone hears, and what another app plays to the bot's
+Speaker reaches the pipeline. Opt-in, as the SDK's own PipeWire tests are:
+`PATTIE_PIPEWIRE=1 pytest tests/test_pipewire.py`."""
 
 import array
 import asyncio
@@ -9,18 +10,19 @@ import math
 import os
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 import pattie
 import pytest
-from pipecat.frames.frames import OutputAudioRawFrame
+from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame
 from pipecat.tests.utils import SleepFrame, run_test
 
 from pipecat_pattie import PattieTransport, PattieTransportParams
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or os.environ.get("PATTIE_PIPEWIRE") != "1",
-    reason="needs a running PipeWire with pw-record; set PATTIE_PIPEWIRE=1",
+    reason="needs a running PipeWire with pw-record and pw-play; set PATTIE_PIPEWIRE=1",
 )
 
 
@@ -78,6 +80,49 @@ async def test_a_recording_of_the_bots_microphone_hears_what_the_pipeline_says()
     tone_part = heard[loud[0] : loud[-1] + 1]
     assert len(tone_part) > 48_000, f"heard {len(heard)} samples, {len(tone_part)} of tone"
     steady = tone_part[4_800:-4_800]
+    rms = math.sqrt(sum(s * s for s in steady) / len(steady))
+    rising = sum(1 for a, b in itertools.pairwise(steady) if a < 0 <= b)
+    frequency = rising / (len(steady) / 48_000)
+    assert abs(rms - 0.354) < 0.03, rms
+    assert abs(frequency - 440) < 10, frequency
+
+
+async def test_what_another_app_plays_to_the_bots_speaker_reaches_the_pipeline() -> None:
+    name = f"Pipecat Test Speaker {os.getpid()}"
+    transport = PattieTransport(
+        PattieTransportParams(
+            audio_in_enabled=True,
+            audio_in_sample_rate=48_000,
+            speaker_name=name,
+        )
+    )
+    node = "pattie." + pattie.stable_id("speaker", name)
+
+    async def another_app_plays() -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            played = Path(folder) / "played.wav"
+            with wave.open(str(played), "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(48_000)
+                out.writeframes(tone(1.5, 48_000))
+            await asyncio.sleep(0.5)  # the transport is reading
+            player = await asyncio.create_subprocess_exec("pw-play", "--target", node, str(played))
+            await asyncio.wait_for(player.wait(), 10)
+
+    playing = asyncio.create_task(another_app_plays())
+    down, _ = await run_test(transport.input(), frames_to_send=[SleepFrame(sleep=3.0)])
+    await playing
+    got = [f for f in down if isinstance(f, InputAudioRawFrame)]
+    heard = [s / 32_768 for s in array.array("h", b"".join(f.audio for f in got))]
+
+    # Over the tone's stretch less a tenth of a second each end. PipeWire plays
+    # in quanta of about 21 ms; silence slipped in between them would cut holes
+    # in the tone, and its RMS would come out low.
+    loud = [i for i, s in enumerate(heard) if abs(s) > 0.05]
+    assert loud, f"heard {len(heard)} samples, none loud"
+    steady = heard[loud[0] + 4_800 : loud[-1] - 4_800]
+    assert len(steady) > 24_000, f"{len(steady)} samples of steady tone"
     rms = math.sqrt(sum(s * s for s in steady) / len(steady))
     rising = sum(1 for a, b in itertools.pairwise(steady) if a < 0 <= b)
     frequency = rising / (len(steady) / 48_000)

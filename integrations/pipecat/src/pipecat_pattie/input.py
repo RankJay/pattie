@@ -19,9 +19,11 @@ from pipecat.transports.base_input import BaseInputTransport
 from pipecat_pattie.devices import _Devices
 from pipecat_pattie.params import PattieTransportParams
 
-# The input side's frame length, and how long it waits for audio before
-# sending silence in its place: 20 ms, as a microphone's packets are.
+# The input side's frame length: 20 ms, as a microphone's packets are.
 _FRAME_SECONDS = 0.02
+# How long the Speaker stays quiet before that counts as silence: longer than a
+# system packet (PipeWire's default quantum is about 21 ms, a frame and a bit).
+_SILENCE_AFTER = 0.05
 
 
 class PattieInputTransport(BaseInputTransport):
@@ -129,13 +131,20 @@ class PattieInputTransport(BaseInputTransport):
         soon as the Speaker has audio (Pattie wakes on the system's pass);
         silence is paced by the clock, not by how long a wait took (Windows
         rounds short waits up to its 15.6 ms timer tick), so the pipeline always
-        gets real time's worth."""
+        gets real time's worth.
+
+        Quiet counts as silence only after _SILENCE_AFTER: the system plays in
+        packets longer than a frame, and silence slipped in between them cut
+        holes in the sound (a tone played through PipeWire came out at 73% of
+        its RMS). Once it counts, the silence starts where the audio stopped,
+        so the stream keeps real time."""
         speaker, converter = self._devices.speaker, self._converter
         assert speaker is not None
         assert converter is not None
         frame_bytes = round(self.sample_rate * _FRAME_SECONDS) * 2 * self._params.audio_in_channels
         pending = b""
-        silence_due = time.monotonic() + _FRAME_SECONDS  # when quiet first counts as silence
+        last_audio = time.monotonic()
+        silence_due = last_audio + _FRAME_SECONDS  # where silence starts, once it counts
         while not self._stop_reading.is_set() and not speaker.closed:
             try:
                 played = speaker.read(_FRAME_SECONDS)
@@ -144,8 +153,9 @@ class PattieInputTransport(BaseInputTransport):
             now = time.monotonic()
             if played:
                 pending += converter.convert(played)
+                last_audio = now
                 silence_due = now + _FRAME_SECONDS
-            else:
+            elif now - last_audio >= _SILENCE_AFTER:
                 # Silence fills out a frame the audio ended partway through, so
                 # the next frame still goes: a Windows packet is 10 ms, and an
                 # odd number of them once held back every silent frame after.

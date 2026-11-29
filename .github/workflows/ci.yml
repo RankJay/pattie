@@ -296,6 +296,56 @@ jobs:
           uv sync --upgrade-package elevenlabs
           uv run --no-sync pytest -q
 
+  livekit:
+    name: LiveKit plugin (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-2025-vs2026
+          - os: linux
+            runner: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: integrations/livekit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+        with:
+          toolchain: stable
+      - name: Rust toolchain (the version in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: livekit
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.14"
+      # Builds the local binding with its Fake backend (pyproject's [tool.uv]).
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync ruff check .
+      # Linux only: on Windows the livekit-local-inference wheel adds a livekit/__init__.py,
+      # which hides src/livekit/plugins from ty (an installed wheel is unaffected).
+      - run: uv run --no-sync ty check
+        if: matrix.os == 'linux'
+      # Includes a real AgentSession, standalone, on the Devices.
+      - run: uv run --no-sync pytest -q
+      - name: Against a real, headless PipeWire
+        if: matrix.os == 'linux'
+        uses: ./.github/actions/headless-pipewire
+        with:
+          working-directory: integrations/livekit
+          run: PATTIE_PIPEWIRE=1 uv run --no-sync pytest -q tests/test_pipewire.py
+      # The pin allows any 1.x: catch a newer LiveKit that drives the I/O differently.
+      - name: Against the newest livekit-agents 1.x
+        if: matrix.os == 'linux'
+        run: |
+          uv sync --upgrade-package livekit-agents
+          uv run --no-sync pytest -q
+
   deny:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-24.04
@@ -408,6 +458,7 @@ jobs:
       - javascript
       - pipecat
       - elevenlabs
+      - livekit
       - deny
       - driver
       - miri

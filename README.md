@@ -37,6 +37,7 @@ that talks to it over shared memory.
 | Node.js 22.12+ and Electron | `npm install @pattie/pattie` ([npm](https://www.npmjs.com/package/@pattie/pattie), [docs](bindings/javascript/README.md)) |
 | Pipecat | `pipecat-pattie`, from this repo for now ([docs](integrations/pipecat/README.md)) |
 | ElevenLabs Agents | `elevenlabs-pattie`, from this repo for now ([docs](integrations/elevenlabs/README.md)) |
+| LiveKit Agents | `livekit-plugins-pattie`, from this repo for now ([docs](integrations/livekit/README.md)) |
 
 **Linux:** the SDK uses PipeWire, which most desktops already run. No driver.
 
