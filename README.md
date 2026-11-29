@@ -36,6 +36,7 @@ that talks to it over shared memory.
 | Python 3.14+ | `pip install pattie` ([PyPI](https://pypi.org/project/pattie/), [docs](bindings/python/README.md)) |
 | Node.js 22.12+ and Electron | `npm install @pattie/pattie` ([npm](https://www.npmjs.com/package/@pattie/pattie), [docs](bindings/javascript/README.md)) |
 | Pipecat | `pipecat-pattie`, from this repo for now ([docs](integrations/pipecat/README.md)) |
+| ElevenLabs Agents | `elevenlabs-pattie`, from this repo for now ([docs](integrations/elevenlabs/README.md)) |
 
 **Linux:** the SDK uses PipeWire, which most desktops already run. No driver.
 

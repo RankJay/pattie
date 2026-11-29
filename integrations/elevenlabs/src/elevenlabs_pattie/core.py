@@ -1,0 +1,130 @@
+"""_Core: the Devices, the agent's Playout and the thread that reads the Speaker,
+shared by the sync and async interfaces so they behave the same."""
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+
+import pattie
+
+_log = logging.getLogger("pattie.elevenlabs")
+
+# What an ElevenLabs Agent takes by default (its `pcm_16000` input), and how
+# much of it each input_callback call carries unless told otherwise.
+AGENT_INPUT = pattie.AudioFormat(16_000, "pcm16")
+DEFAULT_CHUNK_MS = 100
+
+
+def parse_output_format(name: str) -> pattie.AudioFormat:
+    """An agent's output format, in the words of its ElevenLabs settings."""
+    match name.split("_"):
+        case ["pcm", rate] if rate.isdigit():
+            return pattie.AudioFormat(int(rate), "pcm16")
+        case ["ulaw", "8000"]:
+            return pattie.AudioFormat(8_000, "ulaw")
+    raise ValueError(
+        f"agent_output_format={name!r} can't be played as it streams: set the agent's "
+        "output format to a pcm_* rate such as pcm_16000 (or ulaw_8000) in its "
+        "ElevenLabs settings, and pass the same here"
+    )
+
+
+class _Core:
+    """The Devices are created with it, so they can be picked in a meeting app
+    before the conversation starts; closed by stop(); created again (same names,
+    so the same endpoints) by a later start()."""
+
+    def __init__(
+        self,
+        mic_name: str,
+        speaker_name: str,
+        agent_output_format: str,
+        input_chunk_ms: int,
+        backend: object,
+    ) -> None:
+        self._agent_output = parse_output_format(agent_output_format)
+        self._input_chunk_ms = input_chunk_ms
+        self._mic_name = mic_name
+        self._speaker_name = speaker_name
+        self._backend = backend
+        self.microphone: pattie.Microphone
+        self.speaker: pattie.Speaker
+        self._open()
+        self._reading: threading.Thread | None = None
+        self._stop_reading = threading.Event()
+        self._playout: pattie.Playout | None = None
+        self.last_interruption: pattie.Interrupted | None = None
+
+    def _open(self) -> None:
+        self.microphone = pattie.Microphone(self._mic_name, _backend=self._backend)
+        # read() hands back what ElevenLabs takes: 16-bit mono at 16 kHz.
+        self.speaker = pattie.Speaker(
+            self._speaker_name, format=AGENT_INPUT, _backend=self._backend
+        )
+
+    def start(self, hand_over: Callable[[bytes], None]) -> None:
+        """Opens the agent's voice and starts reading the Speaker, handing each
+        chunk to `hand_over` on the reading thread."""
+        if self.microphone.closed or self.speaker.closed:
+            self.microphone.close()
+            self.speaker.close()
+            self._open()
+        self._playout = self.microphone.playout(self._agent_output)
+        self._stop_reading.clear()
+        self._reading = threading.Thread(
+            target=self._read_speaker, args=(hand_over,), name="pattie-speaker", daemon=True
+        )
+        self._reading.start()
+
+    def stop(self) -> None:
+        """Ends the reading first, so `hand_over` is never called once this has
+        returned; then the voice and the Devices."""
+        self._stop_reading.set()
+        if self._reading is not None:
+            self._reading.join()
+            self._reading = None
+        if self._playout is not None:
+            self._playout.close()
+            self._playout = None
+        self.microphone.close()
+        self.speaker.close()
+
+    def output(self, audio: bytes) -> None:
+        """Queues the agent's audio; returns at once."""
+        if self._playout is not None:
+            self._playout.push(audio)
+
+    def interrupt(self) -> None:
+        """Drops what hasn't been heard yet, within about 20 ms."""
+        if self._playout is None:
+            return
+        cut = self._playout.interrupt()
+        self.last_interruption = cut
+        _log.info("interrupted: %d ms of the reply was heard", cut.heard_ms)
+
+    def _read_speaker(self, hand_over: Callable[[bytes], None]) -> None:
+        """On its own thread until stop(): hands over what the Speaker plays, in
+        chunks of input_chunk_ms, or silence while nothing plays, as a real
+        microphone keeps sending (ElevenLabs needs the quiet after a turn to
+        know it ended). A wait ends as soon as the Speaker has audio; silence is
+        paced by the clock, not by how long a wait took, since Windows rounds
+        short waits up to its timer tick."""
+        seconds = self._input_chunk_ms / 1000
+        chunk_bytes = round(AGENT_INPUT.rate * seconds) * AGENT_INPUT.frame_bytes
+        pending = b""
+        silence_due = time.monotonic() + seconds  # when quiet first counts
+        while not self._stop_reading.is_set():
+            played = self.speaker.read(timeout=seconds)
+            now = time.monotonic()
+            if played:
+                pending += played
+                silence_due = now + seconds
+            else:
+                # Silence also fills out a chunk the audio ended partway through.
+                while silence_due <= now:
+                    pending += bytes(chunk_bytes - len(pending) % chunk_bytes)
+                    silence_due += seconds
+            while len(pending) >= chunk_bytes:
+                chunk, pending = pending[:chunk_bytes], pending[chunk_bytes:]
+                hand_over(chunk)

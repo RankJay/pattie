@@ -249,6 +249,53 @@ jobs:
           uv sync --upgrade-package pipecat-ai
           uv run --no-sync pytest -q
 
+  elevenlabs:
+    name: ElevenLabs audio interface (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-2025-vs2026
+          - os: linux
+            runner: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: integrations/elevenlabs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+        with:
+          toolchain: stable
+      - name: Rust toolchain (the version in rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: elevenlabs
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+      # Builds the local binding with its Fake backend (pyproject's [tool.uv]).
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ty check
+      # Includes the real SDK's Conversation against a local stand-in server.
+      - run: uv run --no-sync pytest -q
+      - name: Against a real, headless PipeWire
+        if: matrix.os == 'linux'
+        uses: ./.github/actions/headless-pipewire
+        with:
+          working-directory: integrations/elevenlabs
+          run: PATTIE_PIPEWIRE=1 uv run --no-sync pytest -q tests/test_pipewire.py
+      # The pin allows any 2.x: catch a newer SDK that calls the interface differently.
+      - name: Against the newest elevenlabs 2.x
+        if: matrix.os == 'linux'
+        run: |
+          uv sync --upgrade-package elevenlabs
+          uv run --no-sync pytest -q
+
   deny:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-24.04
@@ -360,6 +407,7 @@ jobs:
       - python
       - javascript
       - pipecat
+      - elevenlabs
       - deny
       - driver
       - miri

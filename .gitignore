@@ -11,6 +11,7 @@ assets/launch/
 # Python binding: uv's virtual environment and build output
 bindings/python/.venv/
 integrations/pipecat/.venv/
+integrations/elevenlabs/.venv/
 .pytest_cache/
 __pycache__/
 *.pyd
