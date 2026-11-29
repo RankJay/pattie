@@ -86,6 +86,8 @@ class Config:
     lobby_timeout_s: float
     max_meeting_s: float
     control_port: int
+    # Required on the control routes when set; see control.py.
+    control_token: str | None
     mic_name: str
     speaker_name: str
 
@@ -108,6 +110,7 @@ class Config:
             lobby_timeout_s=float(os.environ.get("LOBBY_TIMEOUT_S", "600")),
             max_meeting_s=float(os.environ.get("MAX_MEETING_S", "7200")),
             control_port=int(os.environ.get("CONTROL_PORT", "8080")),
+            control_token=os.environ.get("CONTROL_TOKEN", "").strip() or None,
             mic_name=os.environ.get("MIC_NAME", "Agent Mic"),
             speaker_name=os.environ.get("SPEAKER_NAME", "Agent Speaker"),
         )

@@ -75,6 +75,7 @@ async def main() -> int:
             ("GET", "/screenshot"): screenshot,
             ("POST", "/leave"): leave,
         },
+        config.control_token,
     )
 
     # SIGTERM comes from a Cloudflare rollout or host stop, or `docker stop`: hang up first.

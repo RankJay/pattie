@@ -1,8 +1,8 @@
 # A voice agent in a Teams meeting
 
 A voice agent joins a Microsoft Teams meeting as a guest and talks in it. It runs on
-Linux in a container, either on your machine with Docker or on Cloudflare Containers. The
-agent hears the call through a Pattie Speaker and talks through a Pattie Microphone.
+Linux: on your machine with Docker, on Cloudflare Containers, or in an agent sandbox
+on Modal, E2B, Daytona, Vercel or a Fly.io Sprite. The agent hears the call through a Pattie Speaker and talks through a Pattie Microphone.
 Chromium uses them like any other devices, so the same agent code would run on a laptop
 with the meeting app open.
 
@@ -30,6 +30,9 @@ interruption.
 - The realtime agent, on elevenlabs-pattie, joined a real Teams meeting (2026-11-29):
   it heard the call through "Agent Speaker", stayed quiet until named, and answered
   through "Agent Mic". Talking over it in a meeting is still to be tried.
+- The sandbox launchers (Modal, E2B, Daytona, Vercel, Sprites) are untried. Each is
+  written against its platform's current SDK or CLI, and the image they share passes
+  locally in Docker, but no meeting has run on any of them yet.
 - Cloudflare is untried. What's still unproven, and why Teams rather than Zoom or Meet:
   [.ai/research/cloud-meeting-agent.md](../../.ai/research/cloud-meeting-agent.md).
 
@@ -91,6 +94,7 @@ curl -X POST localhost:8080/leave
 | `WAKE_WORD` | `pattie` | What it answers to |
 | `LOBBY_TIMEOUT_S` | `600` | Gives up if nobody admits it |
 | `MAX_MEETING_S` | `7200` | Leaves after this long |
+| `CONTROL_TOKEN` | unset | When set, `/status`, `/screenshot` and `/leave` need `Authorization: Bearer <token>`. The sandbox launchers set one, because they give the port a public URL |
 
 ### With an ElevenLabs Agent
 
@@ -157,20 +161,131 @@ To check how media leaves the container, open the screenshot during a call, or a
 `getStats()` dump. Cloudflare doesn't document outbound UDP, and Teams falls back to TCP
 on port 443 without it.
 
+## Run it in an agent sandbox
+
+The same image runs in the sandboxes agent platforms sell. Each launcher in `launch/`
+starts one sandbox for one meeting, passes the agent your settings from the shell, and
+prints the control URL with `curl` commands for `/status`, `/screenshot` and `/leave`.
+Each run makes a fresh `CONTROL_TOKEN`, because these hosts give the port a public URL.
+The sandbox ends when the agent leaves, or after the lobby wait plus `MAX_MEETING_S`.
+
+You need [uv](https://docs.astral.sh/uv/), an account on the platform, and a model key
+in your shell, the same as for Docker:
+
+```bash
+cd examples/teams-agent/launch
+export ELEVENLABS_AGENT_ID=agent_... ELEVENLABS_API_KEY=...   # or AI_GATEWAY_API_KEY
+```
+
+Every launcher also has a `stop` command, to end a sandbox whose agent won't leave.
+
+| Platform | Builds the image | Docker needed |
+| --- | --- | --- |
+| Modal | from the Dockerfile | no |
+| E2B | from the Dockerfile, as a template | no |
+| Daytona | no: pulls an image you pushed to a registry | yes |
+| Vercel Sandbox | no: pulls an image you pushed to Vercel Container Registry | no (`vercel vcr build`) |
+| Fly.io Sprite | no images: installs the agent into the Sprite | no |
+
+Hosts that start the container as root (Modal does, and E2B and Vercel commands run as
+root here) are fine: `entrypoint.sh` switches to the `agent` user before starting
+anything.
+
+### Modal
+
+```bash
+uvx modal setup                         # once: signs this machine in to Modal
+uv run modal_sandbox.py join 'https://teams.microsoft.com/l/meetup-join/...'
+```
+
+The first run builds the image, which takes a few minutes; later runs reuse it. The
+sandbox uses Modal's VM runtime, so it has its own Linux kernel, with 2 vCPU and 6 GiB
+as on Cloudflare.
+
+### E2B
+
+```bash
+export E2B_API_KEY=e2b_...
+uv run e2b_sandbox.py build             # once, and again after changing ../image
+uv run e2b_sandbox.py join 'https://teams.microsoft.com/l/meetup-join/...'
+```
+
+`build` turns the Dockerfile into an E2B template named `pattie-teams-agent`, with
+2 vCPU and 4 GiB. An E2B template runs its start command once, during the build, before
+there's a meeting link, so the build leaves out the `ENTRYPOINT` and `join` starts the
+agent in each new sandbox. E2B's Hobby plan keeps a sandbox for at most an hour, so set
+`MAX_MEETING_S=2700` there.
+
+### Daytona
+
+Daytona builds Dockerfiles, but can't send along the local files this one copies in, so
+it starts from an image you push:
+
+```bash
+docker build --platform linux/amd64 -t ghcr.io/<you>/pattie-teams-agent ../image
+docker push ghcr.io/<you>/pattie-teams-agent
+export DAYTONA_API_KEY=... AGENT_IMAGE=ghcr.io/<you>/pattie-teams-agent
+uv run daytona_sandbox.py join 'https://teams.microsoft.com/l/meetup-join/...'
+```
+
+A public image is simplest; a private one needs the registry added in Daytona's
+dashboard. The sandbox has 2 vCPU and 4 GiB, and its idle timeout is off, since an
+agent sitting in a call makes no API calls that would count as activity.
+
+### Vercel Sandbox
+
+Vercel Sandbox boots custom images only from Vercel Container Registry, and doesn't run
+an image's `ENTRYPOINT`, so the launcher starts the agent itself:
+
+```bash
+vercel link                             # once, in this folder: picks a project
+vercel env pull                         # writes VERCEL_OIDC_TOKEN to .env.local
+vercel vcr build docker ../image pattie-teams-agent:latest --push
+set -a && . ./.env.local && set +a
+uv run vercel_sandbox.py join 'https://teams.microsoft.com/l/meetup-join/...'
+```
+
+The sandbox has 2 vCPU (2 GB of memory each) and isn't persistent, so nothing is kept
+after the meeting. Hobby sessions last at most 45 minutes: set `MAX_MEETING_S=2100`
+there. `VERCEL_IMAGE` picks another image name.
+
+### Fly.io Sprite
+
+A Sprite is a Linux computer that keeps its disk, not a container, so it takes no
+image. `sprite.sh setup` installs what the Dockerfile would into `/app` once, and every
+`join` after that reuses it:
+
+```bash
+sprite login && sprite create pattie-agent
+./sprite.sh setup pattie-agent
+./sprite.sh join pattie-agent 'https://teams.microsoft.com/l/meetup-join/...'
+```
+
+`join` runs the agent through `sprite exec`, which keeps the Sprite awake while the
+meeting lasts, and prints the Sprite's URL. That URL goes to port 8080 and stays behind
+the Sprite's own sign-in unless you make it public, and the agent's token is needed on
+top. The agent's log follows in your terminal; it exits when the agent leaves.
+
 ## How it's put together
 
 | File | What |
 | --- | --- |
 | `image/Dockerfile` | Python 3.14, PipeWire with WirePlumber and `pipewire-pulse` (no PulseAudio), Xvfb, Playwright's Chromium |
-| `image/entrypoint.sh` | No systemd, so it starts Xvfb, a session bus and PipeWire by hand, then the agent |
+| `image/entrypoint.sh` | No systemd, so it starts Xvfb, a session bus and PipeWire by hand, then the agent. Started as root, it switches to `agent` first |
 | `image/agent/defaults.py` | Makes the Devices the default source and sink. Pattie never does this itself |
 | `image/agent/voices.py` | The two ways of talking behind one shape; `__main__.py` picks one |
 | `image/agent/elevenlabs.py` | The realtime ElevenLabs Agent: the SDK's `AsyncConversation` on `elevenlabs-pattie`'s audio interface, the greeting and meeting rules, leave requests |
 | `image/agent/bot.py` | The Pipecat pipeline on `pipecat-pattie`, with the only-when-addressed filter; picks the Gateway or OpenAI |
 | `image/agent/gateway.py` | Speech-to-text and text-to-speech through the Gateway's own audio endpoints |
 | `image/agent/teams.py` | Guest join, the lobby, the chat notice and leaving, with Playwright |
-| `image/agent/control.py` | `/health`, `/status`, `/screenshot`, `/leave` |
+| `image/agent/control.py` | `/health`, `/status`, `/screenshot`, `/leave`, behind `CONTROL_TOKEN` when it's set |
 | `worker/src/index.ts` | The Worker and the `MeetingAgent` Durable Object that starts one container per meeting |
+| `launch/agent_env.py` | What every sandbox launcher passes the agent: the meeting link, a control token and your model settings |
+| `launch/modal_sandbox.py` | Starts the image in a Modal VM Sandbox and prints its control URL |
+| `launch/e2b_sandbox.py` | Builds the E2B template from the Dockerfile, and starts the agent in a sandbox made from it |
+| `launch/daytona_sandbox.py` | Starts a pushed image in a Daytona sandbox, with the idle timeout off |
+| `launch/vercel_sandbox.py` | Starts the image from Vercel Container Registry in a Vercel Sandbox |
+| `launch/sprite.sh` | Installs the agent into a Fly.io Sprite once, then runs it per meeting |
 
 Teams' web UI changes over time. If a join stalls, `/screenshot` shows where, and the
 selectors at the top of `teams.py` are the place to fix it.
@@ -178,6 +293,6 @@ selectors at the top of `teams.py` are the place to fix it.
 ## Development
 
 ```bash
-cd image && uv sync && uv run ruff check . && uv run ty check agent
+cd image && uv sync && uv run ruff check . ../launch && uv run ty check agent
 cd ../worker && npm install && npm run check
 ```

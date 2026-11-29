@@ -18,7 +18,9 @@ RUN apt-get update \
         dbus dbus-user-session xvfb tini ca-certificates git libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /usr/local/bin/uv
+# uv from PyPI, not `COPY --from` its image: Modal's and E2B's builders don't take
+# multi-stage copies, and the same Dockerfile serves every host.
+RUN pip install --no-cache-dir uv==0.12.5
 
 # One unprivileged user runs everything: PipeWire, Chromium and the agent.
 RUN useradd --create-home --uid 1000 agent

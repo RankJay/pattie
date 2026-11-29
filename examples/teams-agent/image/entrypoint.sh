@@ -3,6 +3,14 @@
 # No systemd in a container, so the user services are started by hand.
 set -eu
 
+# Some hosts ignore the Dockerfile's USER and start the container as root (Modal does).
+# PipeWire and Chromium belong to an ordinary user, so switch to "agent" before anything
+# starts. setpriv keeps the environment, which carries the keys and the meeting link.
+if [ "$(id -u)" = 0 ]; then
+    export HOME=/home/agent
+    exec setpriv --reuid=1000 --regid=1000 --init-groups "$0" "$@"
+fi
+
 # PipeWire's socket and Pattie's name claims live here; it must be this user's and 0700.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}"
 mkdir -p "$XDG_RUNTIME_DIR"
