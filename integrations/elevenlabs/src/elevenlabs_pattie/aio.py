@@ -4,11 +4,13 @@ Devices."""
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from typing import Any, Self
 
 import pattie
+from elevenlabs.client import AsyncElevenLabs
 from elevenlabs.conversational_ai.conversation import AsyncAudioInterface
 
-from elevenlabs_pattie.core import DEFAULT_CHUNK_MS, _Core
+from elevenlabs_pattie.core import DEFAULT_CHUNK_MS, _Core, output_format_of
 
 
 class AsyncPattieAudioInterface(AsyncAudioInterface):
@@ -27,6 +29,12 @@ class AsyncPattieAudioInterface(AsyncAudioInterface):
     ) -> None:
         self._core = _Core(mic_name, speaker_name, agent_output_format, input_chunk_ms, _backend)
         self._sender: asyncio.Task[None] | None = None
+
+    @classmethod
+    async def for_agent(cls, client: AsyncElevenLabs, agent_id: str, **kwargs: Any) -> Self:
+        """``PattieAudioInterface.for_agent``, with the async client."""
+        agent = await client.conversational_ai.agents.get(agent_id)
+        return cls(agent_output_format=output_format_of(agent), **kwargs)
 
     @property
     def microphone(self) -> pattie.Microphone:

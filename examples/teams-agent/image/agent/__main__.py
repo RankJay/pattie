@@ -35,7 +35,7 @@ async def main() -> int:
         task.add_done_callback(pending.discard)
 
     voice: Voice = (
-        RealtimeVoice(config, on_leave_request)
+        await RealtimeVoice.create(config, on_leave_request)
         if config.elevenlabs
         else PipelineVoice(config, on_leave_request)
     )

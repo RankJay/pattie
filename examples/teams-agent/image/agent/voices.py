@@ -12,7 +12,7 @@ defaults) before Chromium opens Teams.
 import asyncio
 import contextlib
 from collections.abc import Callable
-from typing import Protocol
+from typing import Protocol, Self
 
 from loguru import logger
 from pipecat.pipeline.runner import WorkerRunner
@@ -89,9 +89,14 @@ class PipelineVoice:
 
 
 class RealtimeVoice:
-    def __init__(self, config: Config, on_leave_request: Callable[[], None]) -> None:
-        # The agent creates its Devices now, through elevenlabs-pattie's audio interface.
-        self._agent = ElevenLabsAgent(config, on_leave_request)
+    @classmethod
+    async def create(cls, config: Config, on_leave_request: Callable[[], None]) -> Self:
+        # The agent creates its Devices now, through elevenlabs-pattie's audio interface,
+        # reading the agent's audio formats from its settings when there's an API key.
+        return cls(await ElevenLabsAgent.create(config, on_leave_request))
+
+    def __init__(self, agent: ElevenLabsAgent) -> None:
+        self._agent = agent
         self._task: asyncio.Task | None = None
         self._error: str | None = None
 

@@ -21,6 +21,11 @@ conversation.start_session()
 
 For `AsyncConversation`, use `AsyncPattieAudioInterface` with the same parameters.
 
+With an API key, `PattieAudioInterface.for_agent(client, agent_id)` reads the agent's audio
+formats from its ElevenLabs settings, so its voice plays at the right speed whatever the
+agent is set to (`await AsyncPattieAudioInterface.for_agent(async_client, agent_id)` for the
+async one). The key needs read access to Agents.
+
 ## What it does for you
 
 - **The devices are there before the call.** They appear when the interface is created,
@@ -41,7 +46,7 @@ For `AsyncConversation`, use `AsyncPattieAudioInterface` with the same parameter
 | --- | --- | --- |
 | `mic_name` | `"Agent Mic"` | The microphone, as meeting apps list it |
 | `speaker_name` | `"Agent Speaker"` | The speaker, as meeting apps list it |
-| `agent_output_format` | `"pcm_16000"` | The agent's output format, as its ElevenLabs settings name it (`pcm_24000`, `ulaw_8000`...). The SDK doesn't pass it on, so set it to match: a wrong rate plays too slow or too fast |
+| `agent_output_format` | `"pcm_16000"` | The agent's output format, as its ElevenLabs settings name it (`pcm_24000`, `ulaw_8000`...). The SDK doesn't pass it on, so set it to match, or use `for_agent()`: a wrong rate plays too slow or too fast |
 | `input_chunk_ms` | `100` | How much audio each send to ElevenLabs carries. The SDK suggests 250; 100 answers sooner |
 
 The agent's input stays at ElevenLabs' default, `pcm_16000`.

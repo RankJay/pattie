@@ -1,0 +1,128 @@
+"""PattieRealtimeAudio: a Pydantic AI RealtimeSession on Pattie Devices."""
+
+import asyncio
+import contextlib
+import threading
+import time
+from collections.abc import AsyncIterator, Callable
+from typing import Self
+
+import pattie
+from pydantic_ai.realtime import RealtimeSession
+
+# The Devices' own format; each session's rates are converted to and from it.
+_DEVICE = pattie.AudioFormat(48_000, "f32")
+_CHUNK_SECONDS = 0.1  # per send_audio chunk, as Pydantic AI suggests
+_READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
+_SILENCE_AFTER = 0.05  # longer than a system packet; see _read
+
+
+class PattieRealtimeAudio:
+    """The agent's own microphone and speaker for a Pydantic AI realtime session. The
+    Devices exist from construction, so a meeting app can be pointed at them first.
+
+    ``await audio.run(session)`` streams what Agent Speaker hears into the session and
+    plays the model's voice on Agent Mic, paced by the listeners, so a session opened
+    with ``handle_barge_in=True`` trims an interruption at what was really heard.
+
+    Parameters:
+        mic_name: The agent's microphone, as meeting apps list it.
+        speaker_name: The agent's speaker, as meeting apps list it.
+    """
+
+    def __init__(
+        self,
+        *,
+        mic_name: str = "Agent Mic",
+        speaker_name: str = "Agent Speaker",
+        _backend: object = None,
+    ) -> None:
+        self.microphone = pattie.Microphone(mic_name, _backend=_backend)
+        self.speaker = pattie.Speaker(speaker_name, _backend=_backend)
+
+    async def run(self, session: RealtimeSession) -> None:
+        """Both directions, until the session ends or this is cancelled."""
+        stop = threading.Event()
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(self._play(session))
+                tasks.create_task(session.send_audio(self._listen(session, stop)))
+        finally:
+            stop.set()
+
+    async def _listen(
+        self, session: RealtimeSession, stop: threading.Event
+    ) -> AsyncIterator[bytes]:
+        """What Agent Speaker hears, at the session's input rate, in _CHUNK_SECONDS chunks."""
+        loop = asyncio.get_running_loop()
+        chunks: asyncio.Queue[bytes] = asyncio.Queue()
+        model = pattie.AudioFormat(session.audio_input_sample_rate, "pcm16")
+
+        def hand_over(chunk: bytes) -> None:  # on the reading thread
+            with contextlib.suppress(RuntimeError):  # the loop closed
+                loop.call_soon_threadsafe(chunks.put_nowait, chunk)
+
+        reading = threading.Thread(
+            target=self._read,
+            args=(pattie.Converter(_DEVICE, model), model, hand_over, stop),
+            name="pattie-speaker",
+            daemon=True,
+        )
+        reading.start()
+        try:
+            while True:
+                yield await chunks.get()
+        finally:
+            stop.set()
+
+    def _read(
+        self,
+        converter: pattie.Converter,
+        model: pattie.AudioFormat,
+        hand_over: Callable[[bytes], None],
+        stop: threading.Event,
+    ) -> None:
+        """On its own thread: what the Speaker plays, converted, or silence paced by the
+        clock. Quiet counts as silence only after _SILENCE_AFTER (the system plays in
+        packets, about 21 ms on PipeWire, and silence between them would cut holes in
+        the sound); then the silence starts where the audio stopped, keeping real time."""
+        chunk_bytes = round(model.rate * _CHUNK_SECONDS) * model.frame_bytes
+        frame_bytes = model.frame_bytes
+        pending = b""
+        last_audio = time.monotonic()
+        silence_from = last_audio  # where silence starts, once it counts
+        while not stop.is_set():
+            try:
+                played = self.speaker.read(timeout=_READ_SECONDS)
+            except ValueError:  # closed meanwhile
+                return
+            now = time.monotonic()
+            if played:
+                pending += converter.convert(played)
+                last_audio = silence_from = now
+            elif now - last_audio >= _SILENCE_AFTER:
+                frames = round((now - silence_from) * model.rate)
+                pending += bytes(frames * frame_bytes)
+                silence_from += frames / model.rate
+            while len(pending) >= chunk_bytes:
+                chunk, pending = pending[:chunk_bytes], pending[chunk_bytes:]
+                hand_over(chunk)
+
+    async def _play(self, session: RealtimeSession) -> None:
+        """The model's voice, one chunk at a time: each write returns as the listeners
+        reach it, and only then is the next chunk pulled, which is the playback position
+        handle_barge_in counts."""
+        model = pattie.AudioFormat(session.audio_output_sample_rate, "pcm16")
+        converter = pattie.Converter(model, _DEVICE)
+        async for chunk in session.stream_audio():
+            await asyncio.to_thread(self.microphone.write, converter.convert(chunk))
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        self.microphone.close()
+        self.speaker.close()

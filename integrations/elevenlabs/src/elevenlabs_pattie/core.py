@@ -30,6 +30,21 @@ def parse_output_format(name: str) -> pattie.AudioFormat:
     )
 
 
+def output_format_of(agent: object) -> str:
+    """The agent's output format, from its settings (``agents.get()``), after checking it
+    listens at the rate this interface sends."""
+    config = getattr(agent, "conversation_config", None)
+    asr = getattr(config, "asr", None)
+    listens = getattr(asr, "user_input_audio_format", None) or "pcm_16000"
+    if listens != "pcm_16000":
+        raise ValueError(
+            f"the agent expects {listens} input; set its input audio format to pcm_16000 "
+            "in its ElevenLabs settings (Advanced), which is what the interface sends"
+        )
+    tts = getattr(config, "tts", None)
+    return getattr(tts, "agent_output_audio_format", None) or "pcm_16000"
+
+
 class _Core:
     """The Devices are created with it, so they can be picked in a meeting app
     before the conversation starts; closed by stop(); created again (same names,

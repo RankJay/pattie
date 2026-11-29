@@ -81,7 +81,7 @@ curl -X POST localhost:8080/leave
 | `TEAMS_URL` | required | The meeting link |
 | `ELEVENLABS_AGENT_ID` | one of these | The realtime ElevenLabs Agent. Its prompt, voice and LLM come from the ElevenLabs dashboard |
 | `ELEVENLABS_API_KEY` | | With the agent ID: gets a signed URL, so private agents work too |
-| `ELEVENLABS_OUTPUT_FORMAT` | `pcm_16000` | The agent's output format, as its settings name it. The SDK doesn't report it, so set it if you change it |
+| `ELEVENLABS_OUTPUT_FORMAT` | `pcm_16000` | Only without an API key (a public agent): the agent's output format, as its settings name it. With a key, it's read from the agent's settings |
 | `AI_GATEWAY_API_KEY` | | The pipeline, through the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) |
 | `OPENAI_API_KEY` | | The pipeline, through OpenAI (used only without a Gateway key) |
 | `LLM_MODEL` | `openai/gpt-4.1` | On the Gateway, any `provider/model` it lists, such as `anthropic/claude-sonnet-5` |
@@ -98,8 +98,9 @@ Set up the agent in the ElevenLabs dashboard. The code doesn't change its settin
 in the dashboard:
 
 - **Audio formats:** keep input at `pcm_16000` (the default). Output can be any `pcm_*`
-  rate or `ulaw_8000`; if it isn't `pcm_16000`, set `ELEVENLABS_OUTPUT_FORMAT` to match,
-  or the voice plays too slow or too fast.
+  rate or `ulaw_8000`. With `ELEVENLABS_API_KEY` set, the agent reads its formats from these
+  settings; without one, set `ELEVENLABS_OUTPUT_FORMAT` to match, or the voice plays too slow
+  or too fast.
 - **`skip_turn`:** turn on this system tool. When the conversation starts, the agent is
   asked to greet the call, then told it's in a meeting, to answer only when someone says
   its name, and to use `skip_turn` to stay quiet otherwise. That goes in as a

@@ -16,8 +16,9 @@ contextual update, which every agent accepts, even with overrides off.
 import asyncio
 import re
 from collections.abc import Callable
+from typing import Self
 
-from elevenlabs.client import ElevenLabs
+from elevenlabs.client import AsyncElevenLabs, ElevenLabs
 from elevenlabs.conversational_ai.conversation import AsyncConversation, DisconnectionDetails
 from elevenlabs_pattie import AsyncPattieAudioInterface
 from loguru import logger
@@ -47,7 +48,35 @@ class ElevenLabsAgent:
     Chromium opens Teams. The conversation itself starts only on admission.
     """
 
-    def __init__(self, config: Config, on_leave_request: Callable[[], None]) -> None:
+    @classmethod
+    async def create(cls, config: Config, on_leave_request: Callable[[], None]) -> Self:
+        """With an API key, the agent's audio formats come from its own settings, so its
+        voice plays at the right speed whatever it's set to; without one (a public
+        agent), from ELEVENLABS_OUTPUT_FORMAT."""
+        assert config.elevenlabs is not None
+        mic, speaker = config.mic_name, config.speaker_name
+        key = config.elevenlabs.api_key
+        if key is not None:
+            interface = await AsyncPattieAudioInterface.for_agent(
+                AsyncElevenLabs(api_key=key),
+                config.elevenlabs.agent_id,
+                mic_name=mic,
+                speaker_name=speaker,
+            )
+        else:
+            interface = AsyncPattieAudioInterface(
+                mic_name=mic,
+                speaker_name=speaker,
+                agent_output_format=config.elevenlabs.output_format,
+            )
+        return cls(config, interface, on_leave_request)
+
+    def __init__(
+        self,
+        config: Config,
+        interface: AsyncPattieAudioInterface,
+        on_leave_request: Callable[[], None],
+    ) -> None:
         assert config.elevenlabs is not None
         self._config = config.elevenlabs
         self._name = config.bot_name
@@ -56,11 +85,7 @@ class ElevenLabsAgent:
         stem = re.escape(config.wake_word.lower().rstrip("ieys"))
         self._wake = re.compile(rf"\b{stem}(?:ie|y|i|ee)?\b", re.IGNORECASE)
         self._leave = re.compile(r"\b(leave|drop off|hang up|go away|get out)\b", re.IGNORECASE)
-        self.interface = AsyncPattieAudioInterface(
-            mic_name=config.mic_name,
-            speaker_name=config.speaker_name,
-            agent_output_format=self._config.output_format,
-        )
+        self.interface = interface
         self._conversation: AsyncConversation | None = None
         self._spoke = asyncio.Event()
         self.error: str | None = None

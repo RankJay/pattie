@@ -1,11 +1,13 @@
 """PattieAudioInterface: an ElevenLabs Agents ``Conversation`` on Pattie Devices."""
 
 from collections.abc import Callable
+from typing import Any, Self
 
 import pattie
+from elevenlabs.client import ElevenLabs
 from elevenlabs.conversational_ai.conversation import AudioInterface
 
-from elevenlabs_pattie.core import DEFAULT_CHUNK_MS, _Core
+from elevenlabs_pattie.core import DEFAULT_CHUNK_MS, _Core, output_format_of
 
 
 class PattieAudioInterface(AudioInterface):
@@ -37,6 +39,14 @@ class PattieAudioInterface(AudioInterface):
         _backend: object = None,
     ) -> None:
         self._core = _Core(mic_name, speaker_name, agent_output_format, input_chunk_ms, _backend)
+
+    @classmethod
+    def for_agent(cls, client: ElevenLabs, agent_id: str, **kwargs: Any) -> Self:
+        """An interface in the agent's own output format, read from its ElevenLabs
+        settings (the API key needs read access to Agents). Takes the same keyword
+        arguments as the constructor, except ``agent_output_format``."""
+        agent = client.conversational_ai.agents.get(agent_id)
+        return cls(agent_output_format=output_format_of(agent), **kwargs)
 
     @property
     def microphone(self) -> pattie.Microphone:
