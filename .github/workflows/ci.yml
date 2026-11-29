@@ -323,8 +323,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.14"
-      # Builds the local binding with its Fake backend (pyproject's [tool.uv]).
-      - run: uv sync --locked
+      # Builds the local binding with its Fake backend (pyproject's [tool.uv]), and the
+      # examples group: ty checks examples/agent.py, which imports LiveKit's model plugins.
+      - run: uv sync --locked --group examples
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ruff check .
       # Linux only: on Windows the livekit-local-inference wheel adds a livekit/__init__.py,

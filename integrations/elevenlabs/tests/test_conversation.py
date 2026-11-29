@@ -157,7 +157,9 @@ def test_an_interruption_from_elevenlabs_cuts_the_agent(
         ws.send(audio_event(2, pcm16(0.5, 4_800)))  # the next reply: 0.3 s
 
     conversation_with(agent, interface)
-    time.sleep(1.5)
+    # Long enough for both replies even when the SDK connects late (a slow Windows runner
+    # once cut the second reply off at 1.5 s); nothing else plays, so the bound below holds.
+    time.sleep(3.0)
     heard = recording.stop()
 
     cut = interface.last_interruption

@@ -372,7 +372,7 @@ wheels = [
 [[package]]
 name = "elevenlabs-pattie"
 version = "0.1.0"
-source = { git = "https://github.com/RankJay/pattie?subdirectory=integrations%2Felevenlabs#a65d761badd1baae341bc7738c43fb0d39198160" }
+source = { git = "https://github.com/RankJay/pattie?subdirectory=integrations%2Felevenlabs#25c2e07845510f7bde0337106dc123c059260349" }
 dependencies = [
     { name = "elevenlabs" },
     { name = "pattie" },
@@ -1034,7 +1034,7 @@ openai = [
 [[package]]
 name = "pipecat-pattie"
 version = "0.1.0"
-source = { git = "https://github.com/RankJay/pattie?subdirectory=integrations%2Fpipecat#a65d761badd1baae341bc7738c43fb0d39198160" }
+source = { git = "https://github.com/RankJay/pattie?subdirectory=integrations%2Fpipecat#25c2e07845510f7bde0337106dc123c059260349" }
 dependencies = [
     { name = "pattie" },
     { name = "pipecat-ai" },
