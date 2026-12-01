@@ -22,6 +22,9 @@ from . import bot, gateway
 from .config import Config
 from .elevenlabs import ElevenLabsAgent
 
+RENEW_HEALTHY_S = 60.0  # a conversation that lasted this long resets the failure count
+RENEW_MAX_FAILURES = 5  # short conversations in a row before the agent stops renewing
+
 
 class Voice(Protocol):
     async def start(self) -> None:
@@ -107,21 +110,46 @@ class RealtimeVoice:
         self._task = asyncio.get_running_loop().create_task(self._converse())
 
     async def _converse(self) -> None:
-        try:
-            await self._agent.run()
-            logger.info("elevenlabs: conversation closed")
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:  # reported in /status; the agent stays in the call
-            self._error = f"ElevenLabs: {error}"
-            logger.error(self._error)
+        """Keeps a conversation going for the whole meeting.
+
+        ElevenLabs ends each conversation at the agent's maximum duration (600 s unless
+        raised in the dashboard), and a dropped connection ends it too. Either way the
+        agent is still in the meeting, so it starts a new one, unless it was asked to
+        leave.
+        """
+        loop = asyncio.get_running_loop()
+        failures = 0
+        first = True
+        while True:
+            started = loop.time()
+            try:
+                await self._agent.run(greet=first)
+                logger.info("elevenlabs: conversation closed")
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # reported in /status
+                self._error = f"ElevenLabs: {error}"
+                logger.error(self._error)
+            first = first and self._agent.conversation_id is None  # greet only once
+            if self._agent.asked_to_leave:
+                return
+            # A conversation that lasted a while was healthy; only quick ones count.
+            failures = 0 if loop.time() - started > RENEW_HEALTHY_S else failures + 1
+            if failures >= RENEW_MAX_FAILURES:
+                self._error = f"{self._error or 'ElevenLabs'}; gave up after {failures} tries"
+                logger.error(self._error)
+                return
+            await asyncio.sleep(min(30.0, 2.0**failures))
+            logger.info("elevenlabs: starting a new conversation")
 
     async def stop(self) -> None:
-        # Ending the conversation stops the interface, which closes the Devices.
-        await self._agent.stop()
+        # The renewal loop goes first, or ending the conversation would start a new one.
         if self._task:
+            self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+        # Ending the conversation stops the interface, which closes the Devices.
+        await self._agent.stop()
 
     def status(self) -> dict:
         interface = self._agent.interface

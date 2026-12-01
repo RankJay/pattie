@@ -18,7 +18,7 @@ from loguru import logger
 from playwright.async_api import Browser, Locator, Page, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
-from .config import Config
+from .config import TEAMS_HOSTS, Config
 
 
 class State(enum.StrEnum):
@@ -29,6 +29,9 @@ class State(enum.StrEnum):
     LEFT = "left"
     ENDED = "ended"
     FAILED = "failed"
+
+
+FINISHED = frozenset({State.LEFT, State.ENDED, State.FAILED})  # nothing follows these
 
 
 I = re.IGNORECASE  # noqa: E741 - short, used in every pattern below
@@ -66,6 +69,12 @@ class TeamsGuest:
         self._browser: Browser | None = None
 
     def _set(self, state: State, detail: str = "") -> None:
+        # The first finish sticks. A leave() that lands while the join is under way
+        # (SIGTERM, POST /leave) would otherwise be overwritten by PREJOIN or IN_MEETING,
+        # and the agent would go into the meeting it was told to leave.
+        if self.state in FINISHED:
+            logger.info(f"teams: not moving to {state}; already {self.state}")
+            return
         self.state = state
         logger.info(f"teams: {state} {detail}".rstrip())
         self._on_state(state, detail)
@@ -80,8 +89,10 @@ class TeamsGuest:
                 args=["--autoplay-policy=no-user-gesture-required", "--disable-dev-shm-usage"],
             )
             context = await self._browser.new_context(viewport={"width": 1280, "height": 720})
-            for origin in ("https://teams.microsoft.com", "https://teams.live.com"):
-                await context.grant_permissions(["microphone", "camera"], origin=origin)
+            # Every host a link may land on, or be redirected to: without the grant, the
+            # page can't record from Agent Mic and the agent joins silent.
+            for host in TEAMS_HOSTS:
+                await context.grant_permissions(["microphone", "camera"], origin=f"https://{host}")
             await context.add_init_script(
                 CAMERA_SCRIPT.replace("__LABEL__", _js_string(self._config.bot_name))
             )
@@ -111,11 +122,15 @@ class TeamsGuest:
         name_box = page.get_by_placeholder(re.compile("name", I))
         deadline = asyncio.get_running_loop().time() + 60
         while not await _visible(name_box, 1):
+            if self.state in FINISHED:  # left while the page loaded
+                return
             host = urlparse(page.url).hostname or ""
             if host.endswith(SIGN_IN_HOSTS):
                 raise JoinRefusedError("Teams asked for a sign-in; guests can't join this link")
             if asyncio.get_running_loop().time() > deadline:
                 raise JoinRefusedError("no guest name box on the pre-join page")
+        if self.state in FINISHED:  # don't click Join for an agent told to leave
+            return
         self._set(State.PREJOIN)
         await name_box.first.fill(self._config.bot_name)
         await page.get_by_role("button", name=JOIN_NOW).first.click()
@@ -123,7 +138,7 @@ class TeamsGuest:
     async def _wait_for_admission(self, page: Page) -> None:
         deadline = asyncio.get_running_loop().time() + self._config.lobby_timeout_s
         while asyncio.get_running_loop().time() < deadline:
-            if self.state == State.LEFT:  # stopped while waiting
+            if self.state in FINISHED:  # stopped while waiting
                 return
             if await _visible(_leave_button(page), 0):
                 self._set(State.IN_MEETING)
@@ -167,7 +182,7 @@ class TeamsGuest:
 
     async def leave(self, why: str) -> None:
         """Hangs up like a participant would, so the room sees the agent leave."""
-        if self.state in (State.LEFT, State.ENDED, State.FAILED):
+        if self.state in FINISHED:
             return
         page = self.page
         if page and self.state == State.IN_MEETING:

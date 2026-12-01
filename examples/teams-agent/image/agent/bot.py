@@ -13,8 +13,15 @@ import time
 from collections.abc import Callable
 
 from loguru import logger
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.frames.frames import Frame, TranscriptionFrame, TTSSpeakFrame
+from pipecat.frames.frames import (
+    Frame,
+    FunctionCallResultProperties,
+    TranscriptionFrame,
+    TTSSpeakFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -23,6 +30,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregatorParams,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.services.llm_service import FunctionCallParams
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.services.openai.stt import OpenAISTTService
 from pipecat.services.openai.tts import OpenAITTSService
@@ -37,14 +45,23 @@ from .gateway import GATEWAY_URL, GatewaySTTService, GatewayTTSService
 IN_RATE = 16_000  # what Whisper wants
 OUT_RATE = 24_000  # what OpenAI's TTS sends; Pattie converts both to the Devices' 48 kHz
 FOLLOW_UP_S = 20.0
-LEAVE_REQUEST = re.compile(r"\b(leave|drop off|hang up|go away|get out)\b", re.IGNORECASE)
+GOODBYE = "Goodbye, everyone."
 
 INSTRUCTIONS = """\
 You are {name}, an AI agent sitting in a Microsoft Teams meeting as a visible participant.
 People talk to you out loud and hear your answers as speech, so answer in one to three
 short spoken sentences, with no lists, markdown or emoji. Several people are in the call;
-answer the person who addressed you. If you don't know something, say so plainly. If
-someone asks you to leave, say goodbye in one sentence."""
+answer the person who addressed you. If you don't know something, say so plainly. Call
+leave_meeting only when someone asks you to leave the meeting; it says goodbye for you."""
+
+# The model decides it was asked to leave; a keyword match hung up on "what should we
+# leave out?". It only sees what OnlyWhenAddressed passes on, so only remarks to it.
+LEAVE_MEETING = FunctionSchema(
+    name="leave_meeting",
+    description="Say goodbye and hang up. Only when someone asks you to leave the meeting.",
+    properties={},
+    required=[],
+)
 
 
 class OnlyWhenAddressed(FrameProcessor):
@@ -54,14 +71,8 @@ class OnlyWhenAddressed(FrameProcessor):
     not to answer, so the agent stays quiet while people talk among themselves.
     """
 
-    def __init__(
-        self,
-        wake_word: str,
-        on_leave_request: Callable[[], None],
-        follow_up_s: float = FOLLOW_UP_S,
-    ) -> None:
+    def __init__(self, wake_word: str, follow_up_s: float = FOLLOW_UP_S) -> None:
         super().__init__()
-        self._on_leave_request = on_leave_request
         # Speech-to-text spells a name several ways: Pattie, Patty, Patti.
         stem = re.escape(wake_word.lower().rstrip("ieys"))
         self._wake = re.compile(rf"\b{stem}(?:ie|y|i|ee)?\b", re.IGNORECASE)
@@ -78,9 +89,6 @@ class OnlyWhenAddressed(FrameProcessor):
                 logger.debug(f"not addressed, ignoring: {frame.text!r}")
                 return
             self._addressed_at = now
-            if LEAVE_REQUEST.search(frame.text):
-                # The LLM says goodbye; the caller hangs up once it has been heard.
-                self._on_leave_request()
         await self.push_frame(frame, direction)
 
 
@@ -89,7 +97,17 @@ def build(
 ) -> PipelineWorker:
     stt, llm, tts = services(config)
 
-    context = LLMContext()
+    async def leave_meeting(params: FunctionCallParams) -> None:
+        # A fixed goodbye rather than another LLM turn, so it's always said, and said
+        # well inside the time the caller waits before hanging up.
+        await params.llm.push_frame(TTSSpeakFrame(GOODBYE))
+        await params.result_callback(
+            {"status": "leaving"}, properties=FunctionCallResultProperties(run_llm=False)
+        )
+        on_leave_request()
+
+    llm.register_function(LEAVE_MEETING.name, leave_meeting)
+    context = LLMContext(tools=ToolsSchema(standard_tools=[LEAVE_MEETING]))
     aggregators = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -104,7 +122,7 @@ def build(
         [
             transport.input(),
             stt,
-            OnlyWhenAddressed(config.wake_word, on_leave_request),
+            OnlyWhenAddressed(config.wake_word),
             aggregators.user(),
             llm,
             tts,

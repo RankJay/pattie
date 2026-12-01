@@ -44,7 +44,12 @@ export default {
 				return json({ error: "url must be an https Microsoft Teams meeting link" }, 400);
 			}
 			const id = crypto.randomUUID();
-			await env.MEETING_AGENT.getByName(id).join(body.url, body.name);
+			try {
+				await env.MEETING_AGENT.getByName(id).join(body.url, body.name);
+			} catch (error) {
+				// join() has already stopped the container, so nothing is left running.
+				return json({ error: `the agent didn't start: ${String(error)}` }, 502);
+			}
 			return json({ id }, 201);
 		}
 
@@ -86,8 +91,15 @@ export class MeetingAgent extends DurableObject<Env> {
 			},
 		});
 		this.observeExit();
-		await container.setInactivityTimeout(MAX_MEETING_MS);
-		await this.waitForHealth();
+		try {
+			await container.setInactivityTimeout(MAX_MEETING_MS);
+			await this.waitForHealth();
+		} catch (error) {
+			// The caller gets no id for a failed join, so it couldn't DELETE this
+			// container later. Stop it here, or it would run until MAX_MEETING_MS.
+			await container.destroy(error).catch(() => {});
+			throw error;
+		}
 	}
 
 	async forward(method: string, path: string): Promise<Response> {

@@ -44,8 +44,9 @@ interruption.
   post there.
 - Say "Pattie" to get an answer; follow-ups work for 20 seconds after that. Talking over
   it stops it.
-- "Pattie, leave" makes it hang up. So do removing it, the meeting ending, or two hours
-  passing.
+- "Pattie, please leave the meeting" makes it say goodbye and hang up. The model decides
+  whether it was asked to leave (a `leave_meeting` tool), so "what should we leave out?"
+  doesn't end the call. Removing it, the meeting ending, or two hours passing end it too.
 - Nothing is recorded here. Audio goes to the model provider: ElevenLabs for the
   realtime agent (which keeps conversations per its own settings), or the Vercel AI
   Gateway or OpenAI for the pipeline.
@@ -110,11 +111,20 @@ in the dashboard:
   its name, and to use `skip_turn` to stay quiet otherwise. That goes in as a
   `contextual_update`, which works even when overrides are off. Without the tool, it may
   answer everyone.
+- **`leave_meeting`:** add a client tool by this name, with no parameters, described as
+  "Hang up. Only when someone asks you to leave the meeting." The agent calls it after
+  its goodbye, and the code hangs up. Without it, the agent can't be asked to leave; use
+  `POST /leave` or remove it from the call instead.
+- **Max conversation duration** (Advanced, Call limits): raise it from the default 600 s,
+  up to 7,200 s. When a conversation reaches it, the code starts a new one without a
+  second greeting, but there's a gap of a second or two while it reconnects.
 - **Its prompt:** that's where its personality comes from. If it's generic, the meeting
   rules above do most of the work.
 
 The conversation starts when the agent is admitted, not while it waits in the lobby,
-because ElevenLabs bills by the minute.
+because ElevenLabs bills by the minute. If it drops, the code starts another one; after
+five short-lived conversations in a row it stops trying, and `/status` shows why under
+`model_error`.
 
 ### With the Vercel AI Gateway
 
@@ -155,7 +165,9 @@ curl -X POST https://pattie-teams-agent.<you>.workers.dev/meetings \
 ```
 
 Each meeting gets its own Durable Object and container: 2 vCPU, 6 GiB, at most about
-$0.20 an hour. The container stops when the agent leaves.
+$0.20 an hour. The container stops when the agent leaves. If the agent doesn't come up,
+the `POST` returns 502 and the Worker stops that container itself, since you'd have no id
+to `DELETE` it with.
 
 To check how media leaves the container, open the screenshot during a call, or add a
 `getStats()` dump. Cloudflare doesn't document outbound UDP, and Teams falls back to TCP

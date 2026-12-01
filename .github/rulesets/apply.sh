@@ -22,11 +22,12 @@ for file in "$dir"/*.json; do
   id="$(gh api "repos/$repo/rulesets" --paginate \
     --jq ".[] | select(.name == \"$name\" and .source_type == \"Repository\") | .id")"
 
+  # The file goes in on stdin: a Windows gh.exe cannot open a Git Bash /d/... path.
   if [[ -n "$id" ]]; then
     echo "update ruleset '$name' (id $id) from $(basename "$file")"
-    ((dry_run)) || gh api --method PUT "repos/$repo/rulesets/$id" --input "$file" --silent
+    ((dry_run)) || gh api --method PUT "repos/$repo/rulesets/$id" --input - --silent < "$file"
   else
     echo "create ruleset '$name' from $(basename "$file")"
-    ((dry_run)) || gh api --method POST "repos/$repo/rulesets" --input "$file" --silent
+    ((dry_run)) || gh api --method POST "repos/$repo/rulesets" --input - --silent < "$file"
   fi
 done
