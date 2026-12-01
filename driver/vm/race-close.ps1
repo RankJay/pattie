@@ -15,7 +15,7 @@
     it, those late Creates are refused, and no "Race" endpoint is left.
 
     -Mode Burst (finding 2): 40 threads send a Create Device request each, at
-    once, on one handle. Only 16 may hold a pinned Ring at a time; requests past
+    once, on one handle. Only 32 may hold a pinned Ring at a time; requests past
     that are refused at once with ERROR_BUSY (170). Then it closes the handle.
 
     -Mode Gone (ADR 0024, VM-STEPS R5): a forced removal under a live Owner.
@@ -337,6 +337,6 @@ if ($Mode -eq 'Race') {
     $c = [ControlDevice]::Burst()
     "Burst: 40 threads send a Create each, at once, on one handle"
     "  created: $($c[0]); busy (ERROR_BUSY): $($c[2]); too many Devices: $($c[4]); other: $($c[1] + $c[3] + $c[5])"
-    "  expect: created at most 8, and busy above 0 (only 16 may hold a pinned Ring at once)"
+    "  expect: created at most 32, and busy above 0 (only 32 may hold a pinned Ring at once)"
 }
 'Now exit this PowerShell window (process exit is when locked pages would bugcheck), then run: verifier /query'

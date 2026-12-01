@@ -87,7 +87,7 @@ fn a_node_that_cannot_be_made_leaves_no_device_behind() {
     let first = attempt();
 
     // Had the Device stayed in the core, the same name would now be a
-    // duplicate, and nine attempts would pass the 8-Device limit.
+    // duplicate.
     let later: Vec<_> = (0..9).map(|_| attempt().err()).collect();
 
     assert_eq!(first.err(), Some(Error::AudioServerUnavailable));

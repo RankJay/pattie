@@ -222,7 +222,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    static world w; /* static: pattie_core holds 8 Devices with their names */
+    static world w; /* static: pattie_core holds 32 Devices with their names */
     cursor c = {data, size, 0};
 
     memset(&w, 0, sizeof w);

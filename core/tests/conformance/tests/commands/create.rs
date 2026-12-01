@@ -105,20 +105,6 @@ fn a_nonzero_reserved_field_is_rejected() {
 }
 
 #[test]
-fn a_ninth_live_device_is_rejected() {
-    let (mut driver, owner) = greeted_driver();
-    for n in 0..PATTIE_MAX_DEVICES {
-        driver
-            .create_device(owner, PATTIE_KIND_MICROPHONE, &format!("Mic {n}"))
-            .unwrap();
-    }
-
-    let ninth = driver.create_device(owner, PATTIE_KIND_MICROPHONE, "One too many");
-
-    assert_eq!(ninth, Err(PATTIE_ERR_TOO_MANY_DEVICES));
-}
-
-#[test]
 fn device_id_0_never_names_a_device_though_free_slots_hold_0() {
     let (mut driver, owner) = greeted_driver();
     // A slot this Owner freed keeps its owner but holds ID 0 again; the live

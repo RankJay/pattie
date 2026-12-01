@@ -10,6 +10,7 @@ use pattie_conformance::{
 mod create;
 mod device_info;
 mod hello;
+mod limit;
 mod names;
 mod remove;
 

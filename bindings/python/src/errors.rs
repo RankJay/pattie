@@ -127,9 +127,10 @@ pub(crate) fn to_py(error: sdk::Error) -> PyErr {
         sdk::Error::DuplicateName => DuplicateName::new_err(format!(
             "{text}: close the other one first, or pick another name"
         )),
-        sdk::Error::TooManyDevices => {
-            TooManyDevices::new_err(format!("{text}: at most 8 at a time; close one first"))
-        }
+        sdk::Error::TooManyDevices => TooManyDevices::new_err(format!(
+            "{text}: at most {} at a time; close one first",
+            sdk::abi::MAX_DEVICES
+        )),
         sdk::Error::WrongKind => WrongKind::new_err(text),
         sdk::Error::AlreadyTaken => AlreadyTaken::new_err(format!(
             "{text}: a Microphone has one writer, either write() or a playout(); a Speaker has one reader"

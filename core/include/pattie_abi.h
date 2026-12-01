@@ -30,9 +30,10 @@ typedef uint32_t pattie_status;
 #define PATTIE_ERR_NO_SUCH_DEVICE 10u   /* no live Device with that ID for this Owner */
 #define PATTIE_ERR_SYSTEM 11u           /* Windows refused to create the Device's endpoint */
 
-/* Most Devices alive at once, across all Owners (ADR 0005): this version's limit,
- * which a later minor may raise (ADR 0017). */
-#define PATTIE_MAX_DEVICES 8u
+/* Most Devices alive at once, across all Owners: 32 (ADR 0030; was 8, ADR 0005).
+ * The Driver enforces it and the SDK decides nothing from it, so raising it needs
+ * no minor (ADR 0017 -> superseded by ADR 0030). */
+#define PATTIE_MAX_DEVICES 32u
 
 /* Commands an Owner can send. */
 #define PATTIE_CMD_HELLO 1u

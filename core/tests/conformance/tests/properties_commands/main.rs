@@ -2,7 +2,7 @@
 //! well-formed or not, checked step by step against a model of the rules.
 //!
 //! After every step the core's status must be the model's, and its live Device
-//! table must equal the model's exactly: IDs never reused, at most 8 Devices, no
+//! table must equal the model's exactly: IDs never reused, at most 32 Devices, no
 //! two of one kind with the same name, each owned by the app that created it. And
 //! each connection speaks the minor version Hello agreed (ADR 0003).
 

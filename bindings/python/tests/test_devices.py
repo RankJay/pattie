@@ -27,6 +27,19 @@ def test_a_duplicate_name_raises_duplicate_name(backend: _testing.FakeBackend) -
         pattie.Microphone("Agent Mic", _backend=backend)
 
 
+def test_a_thirty_third_microphone_raises_too_many_devices_and_says_the_limit(
+    backend: _testing.FakeBackend,
+) -> None:
+    # 32 is the limit ADR 0030 sets, written out so a wrong limit fails here.
+    mics = [pattie.Microphone(f"Mic {n}", _backend=backend) for n in range(1, 33)]
+    try:
+        with pytest.raises(pattie.TooManyDevices, match="at most 32 at a time"):
+            pattie.Microphone("Mic 33", _backend=backend)
+    finally:
+        for mic in mics:
+            mic.close()
+
+
 def test_every_sdk_error_is_a_pattie_error(backend: _testing.FakeBackend) -> None:
     with pytest.raises(pattie.Error) as raised:
         pattie.Microphone("", _backend=backend)

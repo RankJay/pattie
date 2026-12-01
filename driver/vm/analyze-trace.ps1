@@ -71,12 +71,29 @@ if ($dpc -match 'DPC') {
     $dpc | Where-Object { $_.Trim() } | Select-Object -First 60 | ForEach-Object { '   ' + $_ }
     # The stream timer is a WDF high-resolution timer, which runs on the kernel's
     # own timers: its DPCs are counted under ntoskrnl.exe, not pattie.sys or
-    # Wdf01000.sys (seen 2026-11-07). Estimate the driver's share against a
-    # recording with no stream running: extra DPCs (about 100/s per stream, one
-    # per 10 ms packet) and the rise in ntoskrnl's DPC time.
+    # Wdf01000.sys (seen 2026-11-07). Not one per pass: with five streams (500
+    # passes/s) ntoskrnl counted 98 DPCs/s in all (section T, 2026-12-01). Estimate
+    # the driver's share from the rise in ntoskrnl's DPC time against a recording
+    # with no stream running, not from the count.
     Write-Host '== DPC lines for ntoskrnl.exe (the stream timer), pattie.sys and Wdf01000.sys'
     $dpc | Select-String -Pattern 'ntoskrnl|pattie|Wdf01000' | ForEach-Object { '   ' + $_.Line.Trim() }
     $dpc | Select-String -Pattern '^Total = \d+$' | Select-Object -First 1 | ForEach-Object { '   DPCs in the whole trace: ' + $_.Line.Trim() }
+    $dpc | Select-String -Pattern 'from 0 us to (\d+) us' | Select-Object -First 1 | ForEach-Object {
+        '   Trace length: {0:N0} s' -f ([double]$_.Matches[0].Groups[1].Value / 1e6) }
+    # How long those modules' DPCs ran, so a long one can be pinned on the stream
+    # timer or cleared of it. Empty buckets are left out.
+    Write-Host '== DPC durations for ntoskrnl.exe, pattie.sys and Wdf01000.sys'
+    $inModule = $false
+    foreach ($line in $dpc) {
+        if ($line -match '^\s*Total = \d+ for module ') {
+            $inModule = $line -match 'ntoskrnl|pattie|Wdf01000'
+            if ($inModule) { '   ' + $line.Trim() }
+        } elseif ($inModule -and $line -match '^\s*Total,') {
+            $inModule = $false
+        } elseif ($inModule -and $line -match 'Elapsed Time' -and $line -notmatch ',\s+0, or') {
+            '     ' + ($line.Trim() -replace '\s{2,}', ' ')
+        }
+    }
 } else {
     Write-Host '== No DPC/ISR data (only -cpu.etl recordings have it).'
 }

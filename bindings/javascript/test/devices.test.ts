@@ -19,6 +19,28 @@ test('a second microphone with the same name is DUPLICATE_NAME, and says the fix
     );
 });
 
+test('a thirty-third microphone is TOO_MANY_DEVICES, and says the limit', () => {
+    // 32 is the limit ADR 0030 sets, written out so a wrong limit fails here.
+    const backend = new FakeBackend();
+    const mics = Array.from(
+        { length: 32 },
+        (_, n) => new Microphone(`Mic ${n + 1}`, { [BACKEND]: backend }),
+    );
+    try {
+        assert.throws(
+            () => new Microphone('Mic 33', { [BACKEND]: backend }),
+            (error: unknown) =>
+                error instanceof PattieError &&
+                error.code === 'TOO_MANY_DEVICES' &&
+                error.message.includes('at most 32 at a time'),
+        );
+    } finally {
+        for (const mic of mics) {
+            mic.close();
+        }
+    }
+});
+
 /** What an app does with a code: a switch the compiler checks covers every one. */
 function fixFor(code: PattieErrorCode): string {
     switch (code) {

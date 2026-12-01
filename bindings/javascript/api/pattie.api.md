@@ -129,7 +129,7 @@ export type PattieErrorCode =
 | 'BAD_NAME'
 /** A Device of this kind already has the name. */
 | 'DUPLICATE_NAME'
-/** At most 8 Devices at a time. */
+/** At most 32 Devices at a time. */
 | 'TOO_MANY_DEVICES'
 /** A writer asked of a Speaker, or a reader of a Microphone. */
 | 'WRONG_KIND'

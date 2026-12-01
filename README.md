@@ -86,7 +86,7 @@ Measured in a VMware Windows 11 guest (test-signed driver, Driver Verifier on):
 | Zoom test call, mic and speaker | ✅ 0 dropouts |
 | One hour of streaming | ✅ no drift, no build-up |
 | Every CPU core at 100% | ✅ no dropouts |
-| 8 Devices from 8 apps at once (the v0 maximum) | ✅ |
+| 32 Devices from 32 apps at once | ✅ |
 | CPU cost per stream | under 0.2% of one core |
 | Added latency | ✅ ~28 ms (speaker), ~40 ms (mic): a third to a quarter of VB-CABLE's ~109 ms on the same VM. The original goal, under 10 ms, is still ahead (it needs smaller engine periods than Windows' default) |
 | Attestation-signed install, Secure Boot on | ⏳ the v0 gate, next |
@@ -164,7 +164,7 @@ Add `-p:RunCodeAnalysis=true` for Microsoft's driver code analysis. Output goes 
 ## Not in v0
 
 Deliberately left out, to reach the gate first: loopback devices, renaming a live
-Device, volume and mute, more than 8 Devices, latency under 10 ms (the original
+Device, volume and mute, more than 32 Devices, latency under 10 ms (the original
 goal, still ahead), 24-bit and rates beyond 44.1 / 48 / 96 kHz, more than 8
 channels, installer self-heal (the SDK reconnecting by itself after a driver
 update), the macOS backend, bindings for C and Swift.

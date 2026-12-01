@@ -55,7 +55,10 @@ pub(crate) fn to_js(error: sdk::Error) -> napi::Error {
         ),
         sdk::Error::TooManyDevices => (
             "TOO_MANY_DEVICES",
-            format!("{text}: at most 8 at a time; close one first"),
+            format!(
+                "{text}: at most {} at a time; close one first",
+                sdk::abi::MAX_DEVICES
+            ),
         ),
         sdk::Error::WrongKind => ("WRONG_KIND", text),
         sdk::Error::AlreadyTaken => (

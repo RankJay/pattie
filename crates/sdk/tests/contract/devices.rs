@@ -9,7 +9,8 @@ contract_suite!(
     dropping_a_device_frees_its_name_and_its_id_is_not_reused,
     names_that_are_empty_too_long_or_hold_control_characters_are_rejected,
     the_longest_allowed_name_is_accepted,
-    a_ninth_live_device_is_too_many,
+    a_thirty_third_live_device_is_too_many,
+    dropping_thirty_two_devices_frees_every_slot,
     debug_output_names_the_device_and_its_settings,
 );
 
@@ -64,14 +65,34 @@ fn the_longest_allowed_name_is_accepted(backend: &dyn BackendUnderTest) {
     assert!(created.is_ok(), "{:?}", created.err());
 }
 
-fn a_ninth_live_device_is_too_many(backend: &dyn BackendUnderTest) {
-    let _live: Vec<_> = (1..=8)
-        .map(|n| builder(backend).name(format!("Mic {n}")).create().unwrap())
-        .collect();
+/// Creates 32 Microphones, "<prefix> 1" to "<prefix> 32"; each must succeed. 32 is the
+/// limit ADR 0030 sets, written out so a wrong limit fails here.
+fn create_thirty_two(backend: &dyn BackendUnderTest, prefix: &str) -> Vec<Device> {
+    (1..=32)
+        .map(|n| {
+            let name = format!("{prefix} {n}");
+            builder(backend)
+                .name(name.as_str())
+                .create()
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+        })
+        .collect()
+}
 
-    let ninth = builder(backend).name("Mic 9").create();
+fn a_thirty_third_live_device_is_too_many(backend: &dyn BackendUnderTest) {
+    let _live = create_thirty_two(backend, "Mic");
 
-    assert_eq!(ninth.err(), Some(pattie::Error::TooManyDevices));
+    let thirty_third = builder(backend).name("Mic 33").create();
+
+    assert_eq!(thirty_third.err(), Some(pattie::Error::TooManyDevices));
+}
+
+fn dropping_thirty_two_devices_frees_every_slot(backend: &dyn BackendUnderTest) {
+    drop(create_thirty_two(backend, "Mic"));
+
+    let again = create_thirty_two(backend, "Again");
+
+    assert_eq!(again.len(), 32);
 }
 
 fn debug_output_names_the_device_and_its_settings(backend: &dyn BackendUnderTest) {

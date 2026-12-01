@@ -51,12 +51,12 @@
 /* "Patt" in poolmon and !poolused: a pool tag's bytes are stored reversed. */
 #define POOL_TAG 'ttaP'
 /*
- * Create Device requests that may hold a pinned Ring at once, between the
- * caller's context and their completion: twice the Device limit. More are
- * refused at once (STATUS_DEVICE_BUSY), so no app can lock memory without bound
- * by sending many at a time (security review 2026-11-14, finding 2).
+ * Create Device requests that may hold a pinned Ring at once, from the caller's
+ * context to completion; more get STATUS_DEVICE_BUSY, so no app locks memory
+ * without bound (security review 2026-11-14, finding 2). The Device limit, so any
+ * burst within it succeeds (ADR 0030): at most 64 MiB in transit. No ABI change.
  */
-#define MAX_PINNED_REQUESTS (2u * PATTIE_MAX_DEVICES)
+#define MAX_PINNED_REQUESTS PATTIE_MAX_DEVICES
 /* Sample sizes of the two encodings Windows may stream in (ADR 0005, ADR 0023). */
 #define FLOAT_BYTES_PER_SAMPLE 4u  /* 32-bit float: the Ring's own format */
 #define PCM16_BYTES_PER_SAMPLE 2u  /* 16-bit PCM: converted in the copy */

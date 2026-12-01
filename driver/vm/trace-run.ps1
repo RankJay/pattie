@@ -10,8 +10,8 @@
       <Name>-driver.etl  the driver's own events ("Pattie.Driver", src/trace.h),
                          recorded with Windows' logman
       <Name>-cpu.etl     with -Cpu: WPR's built-in CPU and Audio profiles (CPU
-                         sampling, DPC/ISR, audio-engine glitches). Keep these
-                         runs to about 60 s; the file grows fast.
+                         sampling, DPC/ISR, audio-engine glitches). Stopped
+                         after 60 s by itself; the file grows fast.
 
     Copy them to the host and read each with analyze-trace.ps1.
 
@@ -56,7 +56,21 @@ try {
     }
     Write-Host ''
     Write-Host "Recording '$Name'. Do the run in another window, then press Enter here."
-    [void][Console]::ReadLine()
+    Write-Host 'Stop the streams first: the driver writes their totals only when they stop.'
+    if ($Cpu) { Write-Host 'The CPU recording stops by itself after 60 s; the driver recording runs on until Enter.' }
+    # Wait for Enter; stop WPR at 60 s, as its file grows about 40 MB a minute
+    # (section T run 2 left it running 9 minutes: 350 MB).
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        if ([Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq 'Enter') { break }
+        if ($cpuStarted -and $clock.Elapsed.TotalSeconds -ge 60) {
+            & wpr -stop $cpuEtl
+            if ($LASTEXITCODE -ne 0) { Write-Warning "wpr -stop failed ($LASTEXITCODE)" }
+            $cpuStarted = $false
+            Write-Host 'CPU recording stopped (60 s). Press Enter once the streams have stopped.'
+        }
+        Start-Sleep -Milliseconds 200
+    }
 } finally {
     if ($cpuStarted) {
         & wpr -stop $cpuEtl

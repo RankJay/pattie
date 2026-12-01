@@ -24,7 +24,7 @@ pub const ERR_TOO_MANY_DEVICES: Status = 9;
 pub const ERR_NO_SUCH_DEVICE: Status = 10;
 pub const ERR_SYSTEM: Status = 11;
 
-pub const MAX_DEVICES: u32 = 8;
+pub const MAX_DEVICES: u32 = 32;
 
 pub const CMD_HELLO: u32 = 1;
 pub const CMD_CREATE_DEVICE: u32 = 2;

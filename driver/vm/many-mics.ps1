@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Runs several `pattie-cli mic` instances at once from one window. For the
-    test VM's run (c), 8 Devices at once (.ai/status/measurements.md).
+    test VM's run (c), 8 Devices at once, and 32, the limit since ADR 0030.
 
 .DESCRIPTION
     Starts -Count separate pattie-cli processes (separate Owners, as separate
@@ -18,7 +18,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateRange(1, 8)][int]$Count = 7,
+    [ValidateRange(1, 32)][int]$Count = 7,
     [string]$Prefix = 'Mic'
 )
 

@@ -113,7 +113,7 @@ Every error is a `PattieError` with a `code`, and its message says the fix:
 | `DRIVER_NOT_INSTALLED` | Windows: install the driver with `pattie-cli install` |
 | `AUDIO_SERVER_UNAVAILABLE` | Linux: PipeWire isn't running (or PulseAudio serves audio) |
 | `DUPLICATE_NAME` | a Device of this kind already has the name |
-| `TOO_MANY_DEVICES` | at most 8 at a time |
+| `TOO_MANY_DEVICES` | at most 32 at a time |
 | `ALREADY_TAKEN` | a Microphone has one writer: `write()`, a playout or a live writer |
 | `UNSUPPORTED_FORMAT` | a rate or channel mapping the converter can't take |
 | `AUDIO_LOST` | audio was dropped or ran out, with `strict` |
