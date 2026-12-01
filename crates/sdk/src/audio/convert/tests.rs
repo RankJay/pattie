@@ -62,3 +62,25 @@ fn samples_equal_the_converted_bytes_whatever_the_formats_and_the_pieces() {
         }
     }
 }
+
+#[test]
+fn a_piece_that_completes_no_frame_of_several_channels_adds_nothing() {
+    // Downsampling stereo a frame at a time: most pieces complete no output
+    // frame, and each must add nothing rather than fail (a panic until
+    // 2026-12-01, found by the e2e seeds); the whole still matches one call.
+    let (from, to) = (
+        format(48_000, 2, Encoding::F32),
+        format(16_000, 2, Encoding::F32),
+    );
+    let bytes = signal(from);
+    let mut whole = Vec::new();
+    Converter::new(from, to)
+        .expect("a supported format")
+        .convert(&bytes, &mut whole);
+    let mut converter = Converter::new(from, to).expect("a supported format");
+    let mut pieces = Vec::new();
+    for frame in bytes.chunks(8) {
+        converter.convert(frame, &mut pieces);
+    }
+    assert_eq!(pieces, whole);
+}

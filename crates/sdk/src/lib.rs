@@ -42,6 +42,8 @@ mod error;
 mod live;
 mod os;
 mod owner;
+#[cfg(all(test, not(miri), any(target_os = "linux", feature = "fake-backend")))]
+mod perf;
 mod playout;
 mod ring;
 mod stable_id;

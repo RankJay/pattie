@@ -22,7 +22,10 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+mod pieces;
 mod queue;
+
+use pieces::Queue;
 
 /// The most audio the queue holds: 10 minutes. Only a runaway producer reaches
 /// it; `push` then accepts no more.
@@ -59,80 +62,6 @@ struct State {
     /// The last keyed reply stays after it has played, until another reply
     /// starts or an interrupt, so a reply whose producer stalled goes on.
     replies: VecDeque<Reply>,
-    /// The feeder's audio for one pass, kept between passes: no allocation on
-    /// the feeder thread once it has reached the lead's size.
-    pass: Vec<f32>,
-}
-
-/// The audio waiting for the Ring (interleaved), oldest first, as one piece per
-/// push. `push` copies its piece before taking the lock and only links it in
-/// under it, so the feeder never waits behind a copy or a regrowth of the whole
-/// queue (at 8 channels and 96 kHz a 10 s push into one buffer held the lock
-/// for 30-40 ms, longer than the lead).
-#[derive(Default)]
-struct Queue {
-    pieces: VecDeque<Vec<f32>>,
-    /// Samples of the front piece already taken.
-    taken: usize,
-    /// Samples waiting, in all pieces.
-    len: usize,
-    /// Pieces the feeder emptied, freed once it has let go of the lock.
-    spent: Vec<Vec<f32>>,
-}
-
-impl Queue {
-    fn len(&self) -> usize {
-        self.len
-    }
-
-    fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    fn push(&mut self, piece: Vec<f32>) {
-        if !piece.is_empty() {
-            self.len += piece.len();
-            self.pieces.push_back(piece);
-        }
-    }
-
-    /// Moves the oldest `count` samples (at most what's waiting) to the end of `out`.
-    fn take_into(&mut self, mut count: usize, out: &mut Vec<f32>) {
-        while count > 0
-            && let Some(front) = self.pieces.front()
-        {
-            let n = (front.len() - self.taken).min(count);
-            out.extend_from_slice(&front[self.taken..self.taken + n]);
-            self.taken += n;
-            self.len -= n;
-            count -= n;
-            if self.taken == front.len() {
-                self.spent.extend(self.pieces.pop_front());
-                self.taken = 0;
-            }
-        }
-    }
-
-    /// The samples waiting, oldest first.
-    #[cfg(test)]
-    fn iter(&self) -> impl Iterator<Item = &f32> {
-        let skip = self.taken;
-        self.pieces.iter().flatten().skip(skip)
-    }
-
-    /// The pieces emptied since the last call, to free outside the lock.
-    fn take_spent(&mut self) -> Vec<Vec<f32>> {
-        std::mem::take(&mut self.spent)
-    }
-
-    /// Empties the queue; returns its pieces, to free outside the lock.
-    fn clear(&mut self) -> Vec<Vec<f32>> {
-        let mut all = self.take_spent();
-        all.extend(self.pieces.drain(..));
-        self.taken = 0;
-        self.len = 0;
-        all
-    }
 }
 
 /// One reply: its key, if the app gave one; where its audio went in the Ring,
@@ -228,15 +157,12 @@ impl Shared {
     }
 
     /// One feeding pass: tops the Ring up to the lead, then tells `wait_idle`.
-    /// The pieces it used up are freed after the lock is let go.
+    /// The pieces it used up stay in the queue's spent list: the app's next
+    /// push reuses one and frees the rest, so the feeder (an MMCSS thread)
+    /// never frees memory, and a stream of pushes stops allocating.
     fn pump(&self) {
-        let spent = {
-            let mut state = self.lock();
-            self.fill(&mut state);
-            state.queue.take_spent()
-        };
+        self.fill(&mut self.lock());
         self.progress.notify_all();
-        drop(spent);
     }
 
     /// Samples in each of the Device's frames.
@@ -269,13 +195,17 @@ impl Shared {
             reply.queued -= n;
             offset += n;
         }
-        let State { queue, pass, .. } = state;
-        pass.clear();
-        queue.take_into(take * channels, pass);
-        // Silence for the rest: an idle agent keeps the stream running without
-        // counting Gap, so Gap means only real starvation.
-        pass.resize(room * channels, 0.0);
-        ring.write(pass);
+        // Straight from the queue into the Ring, with silence for the rest: an
+        // idle agent keeps the stream running without counting Gap, so Gap means
+        // only real starvation.
+        let queue = &mut state.queue;
+        let mut audio = take * channels;
+        ring.write_in_place(room, |run| {
+            let n = run.len().min(audio);
+            queue.take_to(&mut run[..n]);
+            run[n..].fill(0.0);
+            audio -= n;
+        });
     }
 }
 

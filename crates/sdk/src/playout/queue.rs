@@ -62,7 +62,10 @@ impl Playout {
 
     fn push_samples(&self, reply: Option<&str>, samples: &[f32]) -> usize {
         // Copied before the lock: the feeder never waits behind the copy.
-        self.push_piece(reply, samples[..samples.len().min(self.limit())].to_vec())
+        let samples = &samples[..samples.len().min(self.limit())];
+        let mut piece = self.shared.recycled(samples.len());
+        piece.extend_from_slice(samples);
+        self.push_piece(reply, piece)
     }
 
     /// The most samples the queue holds.
@@ -121,7 +124,8 @@ impl Playout {
             .converter
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let samples = converter.samples(bytes);
+        let mut samples = self.shared.recycled(converter.samples_for(bytes.len()));
+        converter.samples_into(bytes, &mut samples);
         // The converted samples become the queue's piece as they are.
         let queued = self.push_piece(reply, samples);
         drop(converter);
@@ -180,6 +184,8 @@ impl Playout {
     /// Waits until everything pushed has been taken by the system: true then,
     /// false if `deadline` passed first. For "speak, then wait until it's heard".
     pub fn wait_idle(&self, deadline: Instant) -> bool {
+        // Freed here, on the app's thread, not kept until the next push.
+        drop(self.shared.lock().queue.take_spent());
         let mut state = self.shared.lock();
         loop {
             self.shared.end_played_replies(&mut state);

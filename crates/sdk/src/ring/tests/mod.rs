@@ -69,6 +69,25 @@ fn microphone_audio_wraps_around_the_end_in_order() {
 }
 
 #[test]
+fn a_write_in_place_fills_both_runs_in_order_and_counts_what_does_not_fit() {
+    let ring = RingMemory::new(64).unwrap();
+    assert_eq!(ring.write(&ramp(0, 50)), 50);
+    assert_eq!(driver_take(&ring, 40), ramp(0, 40));
+    let (mut next, mut runs) = (50u32, Vec::new());
+
+    // 54 frames free: slots 50..63, then 0..39; the last 6 are Overflow.
+    let accepted = ring.write_in_place(60, |run| {
+        runs.push(run.len());
+        run.iter_mut()
+            .for_each(|s| (*s, next) = (next as f32, next + 1));
+    });
+
+    assert_eq!((accepted, runs), (54, vec![14, 40]));
+    assert_eq!(ring.counts(), (0, 6));
+    assert_eq!(driver_take(&ring, 64), ramp(40, 64));
+}
+
+#[test]
 fn a_full_microphone_ring_drops_and_counts_the_rest() {
     let ring = RingMemory::new(64).unwrap();
 

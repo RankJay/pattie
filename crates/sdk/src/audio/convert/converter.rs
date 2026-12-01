@@ -1,7 +1,7 @@
 //! The Converter: one stream from one audio format to another.
 
 use super::Resampler;
-use super::codecs::{decode, encode};
+use super::codecs::encode_into;
 use crate::Error;
 use crate::audio::format::{AudioFormat, Encoding};
 use std::fmt;
@@ -21,7 +21,7 @@ impl AudioFormat {
     }
 
     /// Bytes one frame (one sample per channel) takes.
-    fn frame_bytes(&self) -> usize {
+    pub(super) fn frame_bytes(&self) -> usize {
         let sample = match self.encoding {
             Encoding::F32 => 4,
             Encoding::I16 => 2,
@@ -33,13 +33,21 @@ impl AudioFormat {
 
 /// Converts a stream from one `AudioFormat` to another, keeping state across calls.
 pub struct Converter {
-    from: AudioFormat,
-    to: AudioFormat,
+    pub(super) from: AudioFormat,
+    pub(super) to: AudioFormat,
     /// Bytes of a frame split across calls, waiting for the rest.
-    pending: Vec<u8>,
+    pub(super) pending: Vec<u8>,
     /// One per channel resampled (after mixing down, before mixing up); none when
     /// the rates match.
-    resamplers: Vec<Resampler>,
+    pub(super) resamplers: Vec<Resampler>,
+    /// Working buffers kept from call to call, so a stream converted in small
+    /// pieces allocates only while they grow: the decoded input (then mixed
+    /// down), one channel of it, each channel resampled, and what `convert`
+    /// encodes.
+    pub(super) decoded: Vec<f32>,
+    pub(super) channel: Vec<f32>,
+    pub(super) resampled: Vec<Vec<f32>>,
+    pub(super) converted: Vec<f32>,
 }
 
 impl fmt::Debug for Converter {
@@ -70,11 +78,16 @@ impl Converter {
                 .map(|_| Resampler::new(from.rate, to.rate))
                 .collect()
         };
+        let resampled = vec![Vec::new(); resamplers.len()];
         Ok(Converter {
             from,
             to,
             pending: Vec::new(),
             resamplers,
+            decoded: Vec::new(),
+            channel: Vec::new(),
+            resampled,
+            converted: Vec::new(),
         })
     }
 
@@ -82,70 +95,20 @@ impl Converter {
     /// sample, which is kept for the next call) and appends the result to
     /// `output` (bytes in the `to` format).
     pub fn convert(&mut self, input: &[u8], output: &mut Vec<u8>) {
-        let audio = self.samples(input);
-        let sample = self.to.frame_bytes() / usize::from(self.to.channels);
-        output.reserve(audio.len() * sample);
-        for sample in audio {
-            encode(self.to.encoding, sample, output);
-        }
+        let mut converted = std::mem::take(&mut self.converted);
+        converted.clear();
+        self.samples_into(input, &mut converted);
+        encode_into(self.to.encoding, &converted, output);
+        self.converted = converted;
     }
 
     /// As `convert`, but the result as samples (interleaved, as the `to` format's
     /// rate and channels have them) instead of encoded bytes: what the Playout and
     /// the LiveWriter queue, with no encoding to bytes and parsing back.
     pub(crate) fn samples(&mut self, input: &[u8]) -> Vec<f32> {
-        let frame_bytes = self.from.frame_bytes();
-        let sample_bytes = frame_bytes / usize::from(self.from.channels);
-        let encoding = self.from.encoding;
-        let decode_into = |bytes: &[u8], samples: &mut Vec<f32>| {
-            samples.extend(
-                bytes
-                    .chunks_exact(sample_bytes)
-                    .map(|bytes| decode(encoding, bytes)),
-            );
-        };
-        let mut samples = Vec::with_capacity((self.pending.len() + input.len()) / sample_bytes);
-        // A frame split across calls first; then straight from `input`, keeping
-        // only what's left of a frame at its end (no copy of the whole input).
-        let mut input = input;
-        if !self.pending.is_empty() {
-            let take = (frame_bytes - self.pending.len()).min(input.len());
-            self.pending.extend_from_slice(&input[..take]);
-            input = &input[take..];
-            if self.pending.len() < frame_bytes {
-                return Vec::new();
-            }
-            decode_into(&self.pending, &mut samples);
-            self.pending.clear();
-        }
-        let whole = input.len() / frame_bytes * frame_bytes;
-        decode_into(&input[..whole], &mut samples);
-        self.pending.extend_from_slice(&input[whole..]);
-
-        // Fewer channels first (less to resample), more channels last.
-        let (from, to) = (
-            usize::from(self.from.channels),
-            usize::from(self.to.channels),
-        );
-        let audio = if from > 1 && to == 1 {
-            #[expect(clippy::cast_precision_loss, reason = "at most 8 channels")]
-            let share = 1.0 / from as f32;
-            samples
-                .chunks_exact(from)
-                .map(|frame| frame.iter().sum::<f32>() * share)
-                .collect()
-        } else {
-            samples
-        };
-        let audio = self.resample(audio);
-        if from == 1 && to > 1 {
-            audio
-                .iter()
-                .flat_map(|&s| std::iter::repeat_n(s, to))
-                .collect()
-        } else {
-            audio
-        }
+        let mut out = Vec::new();
+        self.samples_into(input, &mut out);
+        out
     }
 }
 
@@ -158,30 +121,6 @@ impl Converter {
         let (from, to) = (self.from.rate, self.to.rate);
         for resampler in &mut self.resamplers {
             *resampler = Resampler::new(from, to);
-        }
-    }
-
-    /// Resamples interleaved audio, each channel through its own resampler.
-    fn resample(&mut self, audio: Vec<f32>) -> Vec<f32> {
-        match self.resamplers.as_mut_slice() {
-            [] => audio,
-            [mono] => mono.process(&audio),
-            resamplers => {
-                let channels = resamplers.len();
-                let outputs: Vec<Vec<f32>> = resamplers
-                    .iter_mut()
-                    .enumerate()
-                    .map(|(c, resampler)| {
-                        let channel: Vec<f32> =
-                            audio.iter().skip(c).step_by(channels).copied().collect();
-                        resampler.process(&channel)
-                    })
-                    .collect();
-                let frames = outputs.iter().map(Vec::len).min().unwrap_or(0);
-                (0..frames)
-                    .flat_map(|i| outputs.iter().map(move |channel| channel[i]))
-                    .collect()
-            }
         }
     }
 }

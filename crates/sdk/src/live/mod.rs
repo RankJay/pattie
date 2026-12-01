@@ -88,6 +88,9 @@ struct State {
     held: Option<f64>,
     starved: u64,
     dropped: u64,
+    /// The feeder's audio for one pass, kept between passes: no allocation on
+    /// the feeder thread once it has reached the lead's size.
+    pass: Vec<f32>,
 }
 
 impl fmt::Debug for LiveWriter {
@@ -143,11 +146,11 @@ impl Shared {
             state.trim_to_target();
             state.playing = true;
         }
-        let mut audio = if state.playing {
-            state.adaptive.pull(&mut state.queue, room)
-        } else {
-            Vec::new()
-        };
+        let mut audio = std::mem::take(&mut state.pass);
+        audio.clear();
+        if state.playing {
+            state.adaptive.pull_into(&mut state.queue, room, &mut audio);
+        }
         let pulled = audio.len() / channels;
         state.started |= state.playing;
         if state.started {
@@ -160,6 +163,7 @@ impl Shared {
         }
         audio.resize(room * channels, 0.0);
         self.inner.ring.write(&audio);
+        state.pass = audio;
     }
 }
 

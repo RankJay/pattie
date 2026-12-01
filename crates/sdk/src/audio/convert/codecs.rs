@@ -2,37 +2,69 @@
 
 use crate::audio::format::Encoding;
 
-/// One sample's bytes as a float.
-pub(super) fn decode(encoding: Encoding, bytes: &[u8]) -> f32 {
+/// Appends every whole sample of `bytes` as a float: the encoding is matched
+/// once per call, so each loop is plain and runs as vector instructions.
+pub(super) fn decode_into(encoding: Encoding, bytes: &[u8], samples: &mut Vec<f32>) {
     match encoding {
-        Encoding::F32 => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-        Encoding::I16 => f32::from(i16::from_le_bytes([bytes[0], bytes[1]])) / 32_768.0,
-        Encoding::MuLaw => f32::from(mu_law_decode(bytes[0])) / 32_768.0,
+        Encoding::F32 => samples.extend(
+            bytes
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        ),
+        Encoding::I16 => samples.extend(
+            bytes
+                .chunks_exact(2)
+                .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32_768.0),
+        ),
+        Encoding::MuLaw => samples.extend(
+            bytes
+                .iter()
+                .map(|&b| f32::from(mu_law_decode(b)) / 32_768.0),
+        ),
     }
 }
 
-/// Appends one sample, encoded.
-pub(super) fn encode(encoding: Encoding, sample: f32, output: &mut Vec<u8>) {
+/// Appends every sample of `samples`, encoded.
+pub(super) fn encode_into(encoding: Encoding, samples: &[f32], output: &mut Vec<u8>) {
     match encoding {
-        Encoding::F32 => output.extend_from_slice(&sample.to_le_bytes()),
-        Encoding::I16 => output.extend_from_slice(&pcm16(sample).to_le_bytes()),
-        Encoding::MuLaw => output.push(mu_law_encode(pcm16(sample))),
+        Encoding::F32 => {
+            let at = output.len();
+            output.resize(at + samples.len() * 4, 0);
+            for (bytes, sample) in output[at..].chunks_exact_mut(4).zip(samples) {
+                bytes.copy_from_slice(&sample.to_le_bytes());
+            }
+        }
+        Encoding::I16 => {
+            let at = output.len();
+            output.resize(at + samples.len() * 2, 0);
+            for (bytes, &sample) in output[at..].chunks_exact_mut(2).zip(samples) {
+                bytes.copy_from_slice(&pcm16(sample).to_le_bytes());
+            }
+        }
+        Encoding::MuLaw => output.extend(samples.iter().map(|&s| mu_law_encode(pcm16(s)))),
     }
 }
 
 /// The core's float-to-PCM16 rule (`core/src/pcm16.c`), in floating point: scale
 /// by 32,768, round half away from zero, clamp; NaN and subnormals are 0.
+///
+/// Exact without `floor` (a library call on baseline x86-64): the scaled value
+/// and the half added to it are exact in f64, and a cast to an integer truncates,
+/// which for a non-negative number is `floor`. It saturates, and NaN becomes 0;
+/// a subnormal scales to far below a half, so it rounds to 0 too.
 fn pcm16(sample: f32) -> i16 {
-    if sample.is_nan() || sample.is_subnormal() {
-        return 0;
-    }
     let scaled = f64::from(sample) * 32_768.0;
-    let rounded = (scaled.abs() + 0.5).floor().copysign(scaled);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "truncation is the floor wanted; the cast saturates"
+    )]
+    let magnitude = (scaled.abs() + 0.5) as i64;
+    let rounded = if scaled < 0.0 { -magnitude } else { magnitude };
     #[expect(
         clippy::cast_possible_truncation,
         reason = "clamped to the i16 range just before"
     )]
-    let pcm = rounded.clamp(-32_768.0, 32_767.0) as i16;
+    let pcm = rounded.clamp(-32_768, 32_767) as i16;
     pcm
 }
 

@@ -150,9 +150,9 @@ fn the_pieces_the_feeder_empties_are_handed_out_once_to_be_freed() {
     queue.push(vec![1.0, 2.0]);
     queue.push(vec![3.0]);
     queue.push(vec![4.0, 5.0]);
-    let mut out = Vec::new();
+    let mut out = [0.0; 4];
 
-    queue.take_into(4, &mut out); // empties the first two pieces, not the third
+    queue.take_to(&mut out); // empties the first two pieces, not the third
 
     assert_eq!(out, [1.0, 2.0, 3.0, 4.0]);
     assert_eq!(queue.take_spent(), [vec![1.0, 2.0], vec![3.0]]);

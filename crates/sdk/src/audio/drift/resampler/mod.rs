@@ -29,9 +29,15 @@ pub(crate) struct AdaptiveResampler {
     table: Vec<f64>,
     /// Samples in each frame.
     channels: usize,
-    /// The input frames around the next output, interleaved: it sits between
-    /// frames `HALF - 1` and `HALF`, at `frac`.
-    window: VecDeque<f32>,
+    /// The input frames around the next output, interleaved, from sample
+    /// `start` on: it sits between those frames `HALF - 1` and `HALF`, at
+    /// `frac`. One contiguous run, so each output reads its 32 frames as a
+    /// plain slice; spent frames are dropped from the front only now and then.
+    window: Vec<f32>,
+    /// Where the live frames begin in `window`.
+    start: usize,
+    /// One sum per channel, kept to avoid an allocation per pull.
+    sums: Vec<f64>,
     frac: u64,
     step: u64,
 }
@@ -68,7 +74,9 @@ impl AdaptiveResampler {
             table,
             channels,
             // Silence before the first input, so output 0 is input 0.
-            window: std::iter::repeat_n(0.0, (HALF - 1) * channels).collect(),
+            window: vec![0.0; (HALF - 1) * channels],
+            start: 0,
+            sums: vec![0.0; channels],
             frac: 0,
             step: ONE,
         }
@@ -90,17 +98,32 @@ impl AdaptiveResampler {
     /// Up to `n` output frames (interleaved), taking input frames from the front
     /// of `input` as they need them; fewer if `input` runs out of whole frames
     /// first (a frame still missing samples stays in `input`).
+    #[cfg(test)]
     pub(crate) fn pull(&mut self, input: &mut VecDeque<f32>, n: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(n * self.channels);
+        self.pull_into(input, n, &mut out);
+        out
+    }
+
+    /// As `pull`, appending to `out`: no allocation once `out` has grown.
+    pub(crate) fn pull_into(&mut self, input: &mut VecDeque<f32>, n: usize, out: &mut Vec<f32>) {
         const TAPS: usize = 2 * HALF;
         let channels = self.channels;
-        let mut out = Vec::with_capacity(n * channels);
+        let span = TAPS * channels;
         let mut coefficients = [0.0f64; TAPS];
-        while out.len() < n * channels {
-            while self.window.len() < TAPS * channels {
-                if input.len() < channels {
-                    return out;
+        let mut sums = std::mem::take(&mut self.sums);
+        let end = out.len() + n * channels;
+        while out.len() < end {
+            let live = self.window.len() - self.start;
+            if live < span {
+                // The frames this output still needs, as far as `input` has them:
+                // the same frames, in the same order, as one at a time.
+                let whole = input.len() / channels * channels;
+                let take = (span - live).min(whole);
+                self.window.extend(input.drain(..take));
+                if self.window.len() - self.start < span {
+                    break;
                 }
-                self.window.extend(input.drain(..channels));
             }
             // The two tabulated rows around the fraction, and the weight between:
             // one filter for every channel of this frame.
@@ -110,22 +133,51 @@ impl AdaptiveResampler {
             for (k, coefficient) in coefficients.iter_mut().enumerate() {
                 *coefficient = lower[k] + (upper[k] - lower[k]) * weight;
             }
-            for c in 0..channels {
-                let mut sum = 0.0f64;
-                for (k, &coefficient) in coefficients.iter().enumerate() {
-                    sum += f64::from(self.window[k * channels + c]) * coefficient;
+            let frames = &self.window[self.start..self.start + span];
+            // Each channel's sum runs over the taps in the same order as alone;
+            // a fixed channel count keeps every sum in a register.
+            match channels {
+                1 => out.extend(dot::<1>(frames, &coefficients)),
+                2 => out.extend(dot::<2>(frames, &coefficients)),
+                4 => out.extend(dot::<4>(frames, &coefficients)),
+                6 => out.extend(dot::<6>(frames, &coefficients)),
+                8 => out.extend(dot::<8>(frames, &coefficients)),
+                _ => {
+                    sums.fill(0.0);
+                    for (frame, &coefficient) in frames.chunks_exact(channels).zip(&coefficients) {
+                        for (sum, &x) in sums.iter_mut().zip(frame) {
+                            *sum += f64::from(x) * coefficient;
+                        }
+                    }
+                    #[expect(clippy::cast_possible_truncation, reason = "samples are f32")]
+                    out.extend(sums.iter().map(|&sum| sum as f32));
                 }
-                #[expect(clippy::cast_possible_truncation, reason = "samples are f32")]
-                out.push(sum as f32);
             }
             // Advance: whole input frames leave the window's front.
             self.frac += self.step;
             let frames = usize::try_from(self.frac >> 32).unwrap_or(0);
-            self.window.drain(..frames * channels);
+            self.start += frames * channels;
             self.frac &= ONE - 1;
+            if self.start >= 4 * span {
+                self.window.drain(..self.start);
+                self.start = 0;
+            }
         }
-        out
+        self.sums = sums;
     }
+}
+
+/// One output frame of `C` channels: each channel's taps summed oldest first.
+#[inline(always)]
+fn dot<const C: usize>(frames: &[f32], coefficients: &[f64]) -> [f32; C] {
+    let mut sums = [0.0f64; C];
+    for (frame, &coefficient) in frames.chunks_exact(C).zip(coefficients) {
+        for c in 0..C {
+            sums[c] += f64::from(frame[c]) * coefficient;
+        }
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "samples are f32")]
+    sums.map(|sum| sum as f32)
 }
 
 #[cfg(test)]

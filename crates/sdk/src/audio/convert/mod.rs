@@ -10,6 +10,7 @@ use crate::audio::bessel::bessel_i0;
 
 mod codecs;
 mod converter;
+mod stages;
 
 pub use converter::Converter;
 
@@ -102,13 +103,12 @@ impl Resampler {
         }
     }
 
-    /// The outputs `input` completes: every output whose position is now covered.
-    fn process(&mut self, input: &[f32]) -> Vec<f32> {
+    /// Appends to `output` the outputs `input` completes: every output whose
+    /// position is now covered.
+    fn process_into(&mut self, input: &[f32], output: &mut Vec<f32>) {
         let taps = self.taps;
         self.stretch.extend_from_slice(input);
-        let mut output = Vec::with_capacity(
-            usize::try_from(input.len() as u64 * self.up / self.down + 1).unwrap_or(0),
-        );
+        output.reserve(usize::try_from(input.len() as u64 * self.up / self.down + 1).unwrap_or(0));
         while self.at < self.stretch.len() {
             let branch = usize::try_from(self.branch).unwrap_or(0);
             let weights = &self.filter[branch * taps..(branch + 1) * taps];
@@ -131,7 +131,6 @@ impl Resampler {
         let spent = self.stretch.len() - (taps - 1);
         self.stretch.drain(..spent);
         self.at -= spent;
-        output
     }
 }
 

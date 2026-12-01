@@ -67,6 +67,20 @@ impl RingMemory {
         (position % self.capacity()) as usize
     }
 
+    /// Where `frames` frames from counter `position` lie in the frames area: at
+    /// most two runs of samples, `(first sample, samples)`, up to the end of the
+    /// area and then on from its start. One copy each, not one per sample.
+    fn runs(&self, position: u64, frames: usize) -> [(usize, usize); 2] {
+        let channels = self.channels();
+        let first = self.slot(position);
+        let capacity = usize::try_from(self.capacity()).unwrap_or(usize::MAX);
+        let head = frames.min(capacity - first);
+        [
+            (first * channels, head * channels),
+            (0, (frames - head) * channels),
+        ]
+    }
+
     /// Samples in each frame.
     pub(crate) fn channels(&self) -> usize {
         // SAFETY: written once in `with_format`, before the driver saw the Ring.
@@ -111,11 +125,11 @@ impl RingMemory {
         unsafe { AtomicU64::from_ptr(field) }
     }
 
-    fn write_frames(&self) -> &AtomicU64 {
+    pub(crate) fn write_frames(&self) -> &AtomicU64 {
         self.counter(offset_of!(RingHeader, write_frames))
     }
 
-    fn read_frames(&self) -> &AtomicU64 {
+    pub(crate) fn read_frames(&self) -> &AtomicU64 {
         self.counter(offset_of!(RingHeader, read_frames))
     }
 

@@ -52,6 +52,7 @@ impl LiveWriter {
                     held: None,
                     starved: 0,
                     dropped: 0,
+                    pass: Vec::new(),
                 }),
                 stop: AtomicBool::new(false),
             }),
