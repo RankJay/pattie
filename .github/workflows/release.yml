@@ -167,7 +167,7 @@ jobs:
           toolchain: stable
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: npm install --global pnpm@12.21.0
@@ -193,7 +193,7 @@ jobs:
           toolchain: stable
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: npm install --global pnpm@12.21.0
@@ -235,7 +235,7 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v${{ needs.version.outputs.version }}
           name: Pattie ${{ needs.version.outputs.version }}
