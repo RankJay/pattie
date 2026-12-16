@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-24.04 # Linux compiles the C core, so this verifies the vendored copy builds
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
         with:
           toolchain: stable
       - name: Rust toolchain (the version in rust-toolchain.toml)
@@ -156,12 +156,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
         with:
           toolchain: stable
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: npm install --global pnpm@12.21.0
@@ -182,12 +182,12 @@ jobs:
         working-directory: bindings/javascript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
         with:
           toolchain: stable
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: npm install --global pnpm@12.21.0
@@ -237,7 +237,7 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -A 'pattie-publish-workflow' "https://crates.io/api/v1/crates/pattie/$VERSION")
           [[ "$code" == 200 ]] && echo "skip=true" >> "$GITHUB_OUTPUT" || echo "skip=false" >> "$GITHUB_OUTPUT"
       - if: steps.exists.outputs.skip == 'false'
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master; installs rustup where it is missing
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
         with:
           toolchain: stable
       - if: steps.exists.outputs.skip == 'false'
@@ -283,7 +283,7 @@ jobs:
     permissions:
       id-token: write # trusted publishing
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
