@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 /// `write_paced` decides when each goes in.
 const CHUNKS_PER_SECOND: u32 = 100;
 
+/// A writer gap longer than this starves the Ring: how far ahead of the system the SDK
+/// writes. On Linux that is a PipeWire pass and a quarter, and its default pass alone is
+/// 21.3 ms: with Windows' limit every normal pass counted.
+const LEAD: Duration = Duration::from_millis(if cfg!(target_os = "linux") { 26 } else { 20 });
+
 pub fn run_mic(name: &str, hz: f32, format: DeviceFormat) -> Result<(), String> {
     let mic = Device::builder()
         .name(name)
@@ -35,8 +40,7 @@ pub fn run_mic(name: &str, hz: f32, format: DeviceFormat) -> Result<(), String> 
     let mut written: u64 = 0;
     let mut tone = Tone::new(hz, format);
     let mut next_report = Duration::from_secs(1);
-    // A gap between calls longer than the lead starves the Ring.
-    let mut meter = GapMeter::new(Duration::from_millis(20));
+    let mut meter = GapMeter::new(LEAD);
     let mut nobody_records = false;
 
     while stop.get().is_none() {
@@ -58,9 +62,10 @@ pub fn run_mic(name: &str, hz: f32, format: DeviceFormat) -> Result<(), String> 
         if start.elapsed() >= next_report {
             let (longest, over) = meter.gaps();
             let read = say(&format!(
-                "written {written} frames, {}, writer gaps: longest {:.1} ms, {over} over 20 ms",
+                "written {written} frames, {}, writer gaps: longest {:.1} ms, {over} over {} ms",
                 health(mic.stats(), format.rate),
-                longest.as_secs_f64() * 1000.0
+                longest.as_secs_f64() * 1000.0,
+                LEAD.as_millis()
             ));
             if !read {
                 break;
