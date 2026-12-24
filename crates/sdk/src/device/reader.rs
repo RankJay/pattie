@@ -1,6 +1,9 @@
 //! Reading a Speaker's audio.
 
+use super::clock::time_of;
+use super::overflows::Overflows;
 use super::*;
+use std::sync::MutexGuard;
 
 impl Device {
     /// The Speaker's audio output: what others play, the app reads.
@@ -26,7 +29,25 @@ impl Reader {
     /// format) without blocking; returns how many frames. Samples past the last
     /// whole frame that fits are left as they were.
     pub fn read(&mut self, out: &mut [f32]) -> Result<usize, Error> {
-        Ok(self.inner.ring.read(out))
+        Ok(self.take(out))
+    }
+
+    /// `read`, keeping track of where the Overflows lie.
+    fn take(&mut self, out: &mut [f32]) -> usize {
+        let ring = &self.inner.ring;
+        let first = ring.taken();
+        let frames = ring.read(out);
+        let (_, overflow) = ring.counts();
+        self.overflows().see(first, ring.capacity(), overflow);
+        frames
+    }
+
+    /// Never waited for: the one Reader is all that uses it.
+    fn overflows(&self) -> MutexGuard<'_, Overflows> {
+        self.inner
+            .overflows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// As [`Reader::read_paced`], also saying when the system played the first
@@ -37,7 +58,12 @@ impl Reader {
         let first_at = (frames > 0)
             .then(|| self.inner.clock())
             .flatten()
-            .map(|clock| time_of(first, clock, self.inner.format.rate));
+            .map(|mut clock| {
+                // What was dropped since the first one was played took time too.
+                let (_, overflow) = self.inner.ring.counts();
+                clock.frames += self.overflows().since_first(overflow);
+                time_of(first, clock, self.inner.format.rate)
+            });
         Ok(TimedRead { frames, first_at })
     }
 
@@ -48,7 +74,7 @@ impl Reader {
     pub fn read_paced(&mut self, out: &mut [f32], deadline: Instant) -> Result<usize, Error> {
         let mut pro_audio = None;
         loop {
-            let read = self.inner.ring.read(out);
+            let read = self.take(out);
             if read > 0 || out.len() < self.inner.ring.channels() {
                 return Ok(read);
             }

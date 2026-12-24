@@ -89,7 +89,8 @@ class Microphone:
     def next_play_time(self) -> float | None:
         """When the next frame written will be taken, as a `time.perf_counter()`
         time: for keeping audio in step with video. None before the system first
-        ran. Never waits for a write in progress."""
+        ran. Never in the past: while nobody records it's now. Never waits for a
+        write in progress."""
     def close(self) -> None:
         """Removes the microphone, and ends its Playout or LiveWriter if one is open.
         A write or wait in progress in another thread stops at once and returns

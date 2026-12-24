@@ -114,6 +114,18 @@ def test_a_microphones_clock_says_how_far_and_when_the_system_took(
     assert start + TEN_MS - SLACK <= next_at <= end + TEN_MS + SLACK
 
 
+def test_next_play_time_is_never_in_the_past(backend: _testing.FakeBackend) -> None:
+    with pattie.Microphone("Agent Mic", _backend=backend) as mic:
+        backend.system_read(mic.id, 480)
+        time.sleep(0.05)  # the recording stopped: nobody takes audio now
+
+        asked = time.perf_counter()
+        next_at = mic.next_play_time
+
+    assert next_at is not None
+    assert next_at >= asked - SLACK
+
+
 def test_read_timed_says_when_the_first_frame_read_was_played(
     backend: _testing.FakeBackend,
 ) -> None:
@@ -133,6 +145,19 @@ def test_read_timed_says_when_the_first_frame_read_was_played(
     assert start - TEN_MS - SLACK <= first_at <= end - TEN_MS + SLACK
     assert clock is not None
     assert clock.frames == 480
+
+
+def test_read_timed_counts_the_time_an_overflow_took(backend: _testing.FakeBackend) -> None:
+    with pattie.Speaker("Agent Speaker", _backend=backend) as speaker:
+        start = time.perf_counter()
+        backend.system_write(speaker.id, floats([0.25] * 4_096))  # fills it
+        backend.system_write(speaker.id, floats([0.5] * 4_800))  # 100 ms, lost
+        end = time.perf_counter()
+        _, first_at = speaker.read_timed(timeout=1)
+
+    ago = (4_096 + 4_800) / 48_000
+    assert first_at is not None
+    assert start - ago - SLACK <= first_at <= end - ago + SLACK
 
 
 def test_a_read_timed_from_another_thread_wakes_when_audio_is_played(

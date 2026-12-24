@@ -221,7 +221,8 @@ impl Microphone {
 
     /// When the next frame written will be taken, as a `time.perf_counter()`
     /// time: for keeping audio in step with video. None before the system first
-    /// ran. Never waits for a write in progress.
+    /// ran. Never in the past: while nobody records it's now. Never waits for a
+    /// write in progress.
     #[getter]
     fn next_play_time(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         let device = lock(py, &self.device);

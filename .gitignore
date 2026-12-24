@@ -6,6 +6,7 @@
 .claude/
 docs/
 assets/**/*
+launch-film/
 
 # Python binding: uv's virtual environment and build output
 bindings/python/.venv/

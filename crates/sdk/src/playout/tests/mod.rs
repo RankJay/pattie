@@ -22,6 +22,23 @@ fn setup() -> (FakeBackend, Device, Playout, u64) {
     (backend, mic, playout, lead)
 }
 
+/// As `setup`, but the Microphone and the playout have `channels` channels.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure should stop the test loudly"
+)]
+fn setup_with(channels: u16) -> (FakeBackend, Device, Playout) {
+    let backend = FakeBackend::new().unwrap();
+    let mic = Device::builder()
+        .name("Agent Mic")
+        .format(48_000, channels)
+        .backend(backend.backend())
+        .create()
+        .unwrap();
+    let playout = Playout::manual(mic.inner().clone(), mic.format()).unwrap();
+    (backend, mic, playout)
+}
+
 mod convert;
 mod interrupt;
 mod pieces;

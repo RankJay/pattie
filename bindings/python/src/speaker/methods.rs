@@ -75,7 +75,9 @@ impl Speaker {
 
     /// As read(), with when the first frame returned was played, as a
     /// `time.perf_counter()` time: the reference an echo canceller aligns the
-    /// microphone with. `(b"", None)` when nothing was played.
+    /// microphone with. `(b"", None)` when nothing was played. Counting on from it
+    /// is right up to the first Overflow within the audio returned: what follows one
+    /// was played later than that, by as long as it lasted.
     #[pyo3(signature = (timeout = 0.0))]
     fn read_timed<'py>(
         &self,

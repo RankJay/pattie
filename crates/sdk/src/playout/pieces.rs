@@ -26,10 +26,6 @@ impl Queue {
         self.len
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     pub(super) fn push(&mut self, piece: Vec<f32>) {
         if !piece.is_empty() {
             self.len += piece.len();
@@ -52,6 +48,20 @@ impl Queue {
             if self.taken == front.len() {
                 self.spent.extend(self.pieces.pop_front());
                 self.taken = 0;
+            }
+        }
+    }
+
+    /// Drops the newest `n` samples (there must be that many waiting). A piece
+    /// emptied here goes the way of the others, in `take_to`: nothing is freed.
+    pub(super) fn drop_newest(&mut self, mut n: usize) {
+        self.len -= n;
+        for piece in self.pieces.iter_mut().rev() {
+            let cut = n.min(piece.len());
+            piece.truncate(piece.len() - cut);
+            n -= cut;
+            if n == 0 {
+                break;
             }
         }
     }

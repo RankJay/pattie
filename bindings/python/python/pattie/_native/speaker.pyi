@@ -45,7 +45,9 @@ class Speaker:
     def read_timed(self, timeout: float | None = 0.0) -> tuple[bytes, float | None]:
         """As read(), with when the first frame returned was played, as a
         `time.perf_counter()` time: the reference an echo canceller aligns the
-        microphone with. `(b"", None)` when nothing was played."""
+        microphone with. `(b"", None)` when nothing was played. Counting on from it
+        is right up to the first Overflow within the audio returned: what follows one
+        was played later than that, by as long as it lasted."""
     @property
     def clock(self) -> ClockPoint | None:
         """Where the playing app had got to at the system's latest pass (a ClockPoint),

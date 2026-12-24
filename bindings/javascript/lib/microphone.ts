@@ -256,7 +256,7 @@ export class Microphone implements Disposable, AsyncDisposable {
     /**
      * When the next frame written will be taken, in `performance.now()`
      * milliseconds: for keeping audio in step with video. Null before the
-     * system first ran.
+     * system first ran. Never in the past: while nobody records it's now.
      */
     get nextPlayTime(): number | null {
         const age = call(() => this.#native.nextPlayAgeMs);

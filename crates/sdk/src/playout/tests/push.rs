@@ -145,6 +145,25 @@ fn a_stereo_frame_split_across_pushes_plays_whole_once_its_last_sample_arrives()
 }
 
 #[test]
+fn half_a_frame_left_over_does_not_keep_a_playout_from_being_idle() {
+    let (backend, mic, playout) = setup_with(2);
+    playout.push(&[0.1, 0.2, 0.3]); // one frame and the left half of the next
+    playout.shared.pump();
+
+    let not_taken = playout.wait_idle(Instant::now());
+    let first = backend.system_read(mic.id(), 1);
+    let taken = playout.wait_idle(Instant::now());
+    playout.push(&[0.4]); // the half frame isn't lost: its other half makes it play
+    let queued = playout.wait_idle(Instant::now());
+    playout.shared.pump();
+    let in_the_ring = playout.wait_idle(Instant::now());
+
+    assert_eq!(first, Some(vec![0.1, 0.2]));
+    assert_eq!((not_taken, taken), (false, true));
+    assert_eq!((queued, in_the_ring), (false, false));
+}
+
+#[test]
 fn the_pieces_the_feeder_empties_are_handed_out_once_to_be_freed() {
     let mut queue = Queue::default();
     queue.push(vec![1.0, 2.0]);

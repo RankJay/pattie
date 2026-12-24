@@ -121,8 +121,6 @@ exclude_re = [
     "replace \\| with \\^ in mu_law_encode",
     # Equivalent output: an unreduced ratio only makes the filter table bigger.
     "replace gcd -> u32 with 1",
-    # Equivalent: pushing nothing starts an empty reply, which ends at the next check.
-    "replace > with >= in Playout::push",
     # Only waits of 49.7 days or more (INFINITE - 1 ms) differ.
     "replace - with / in Bell::wait",
     # The default: the Windows Backend's lead, which only the VM sees; host
@@ -139,10 +137,6 @@ exclude_re = [
     # are the tests' (`with_nodes`), which don't follow the pull; Linux's
     # `for_process` does, and the PipeWire tests (ci.yml) see it.
     "replace <impl Backend for InProcessBackend>::lead_follows_pull -> bool with false",
-    # Equivalent: every queued sample is in a reply's `queued` until it's taken,
-    # and `interrupt` clears both, so where every reply has played the queue is
-    # already empty; `wait_idle`'s `is_empty()` is a guard, not the deciding test.
-    "replace Queue::is_empty -> bool with true",
     # Linux-only code inside shared files, not compiled on Windows where mutation
     # runs (as backend/linux/ above): the clock's and doorbell's `linux` modules, the
     # fallback clock, and the Linux core's setup.

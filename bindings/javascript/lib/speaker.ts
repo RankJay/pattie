@@ -122,7 +122,9 @@ export class Speaker<E extends Encoding = 'f32'>
     /**
      * As `read`, with when the first frame returned was played, in
      * `performance.now()` milliseconds (null with nothing): the reference an echo
-     * canceller aligns the microphone with.
+     * canceller aligns the microphone with. Counting on from it is right up to the
+     * first Overflow within the audio returned: what follows one was played later
+     * than that, by as long as it lasted.
      */
     readTimed(options: WaitOptions = {}): Promise<{ data: AudioArray<E>; firstAt: number | null }> {
         return this.#track(this.#readTimed(options));

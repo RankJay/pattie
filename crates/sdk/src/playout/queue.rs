@@ -25,10 +25,13 @@ impl Playout {
 
     /// A playout nobody feeds: tests call `pump` by hand.
     pub(crate) fn manual(inner: Arc<Inner>, input: AudioFormat) -> Result<Playout, Error> {
-        let converter = Mutex::new(Converter::new(input, inner.format)?);
+        let input = Mutex::new(Input {
+            converter: Converter::new(input, inner.format)?,
+            reply: None,
+        });
         inner.take_access(Kind::Microphone)?;
         Ok(Playout {
-            converter,
+            input,
             shared: Arc::new(Shared {
                 inner,
                 state: Mutex::new(State::default()),
@@ -57,6 +60,10 @@ impl Playout {
     /// however long since, so a producer that stalls mid-reply doesn't start a
     /// new one; another key starts a new reply, even while the last one plays.
     /// [`Playout::interrupt`] reports the key of the reply it cut.
+    ///
+    /// Each reply starts on a whole frame: part of one left at the end of the last
+    /// reply is dropped. So push audio that runs on without a break under one key,
+    /// or none: a new key partway through a frame turns the rest to noise.
     pub fn push_reply(&self, reply: &str, samples: &[f32]) -> usize {
         self.push_samples(Some(reply), samples)
     }
@@ -80,27 +87,33 @@ impl Playout {
         let channels = self.shared.channels();
         let limit = self.limit();
         let mut state = self.shared.lock();
-        let accepted = piece.len().min(limit.saturating_sub(state.queue.len()));
-        piece.truncate(accepted);
-        let frames_before = state.queue.len() / channels;
-        if accepted > 0 {
-            self.shared.end_played_replies(&mut state);
-            // Unkeyed goes on with an unkeyed reply still playing; a key, with
-            // the last reply if it has the same key.
-            let goes_on = state
-                .replies
-                .back()
-                .is_some_and(|last| last.key.as_deref() == reply);
-            if !goes_on {
-                state.replies.push_back(Reply::new(reply));
-            }
-            if let Some(last) = state.replies.back_mut() {
-                last.queued += accepted;
-            }
-            state.queue.push(piece);
+        if piece.is_empty() || state.queue.len() >= limit {
+            return 0; // (`state` is let go before the unaccepted `piece` is freed.)
         }
+        let frames_before = state.queue.len() / channels;
+        self.shared.end_played_replies(&mut state);
+        // Unkeyed goes on with an unkeyed reply still playing; a key, with
+        // the last reply if it has the same key.
+        let goes_on = state
+            .replies
+            .back()
+            .is_some_and(|last| last.key.as_deref() == reply);
+        if !goes_on {
+            // The rest of a frame the last reply ended partway through never
+            // comes: this one's first samples would be taken for it.
+            let part = state.queue.len() % channels;
+            state.queue.drop_newest(part);
+            if let Some(last) = state.replies.back_mut() {
+                last.queued -= part;
+            }
+            state.replies.push_back(Reply::new(reply));
+        }
+        piece.truncate(limit.saturating_sub(state.queue.len()));
+        if let Some(last) = state.replies.back_mut() {
+            last.queued += piece.len();
+        }
+        state.queue.push(piece);
         state.queue.len() / channels - frames_before
-        // (`state` is let go before an unaccepted `piece` is freed.)
     }
 
     /// Queues bytes in the playout's input format (see `Device::playout_from`),
@@ -121,15 +134,22 @@ impl Playout {
     fn convert_and_push(&self, reply: Option<&str>, bytes: &[u8]) -> usize {
         // The converter stays held until the piece is queued, so an interrupt
         // (which takes it first) comes wholly before or wholly after this push.
-        let mut converter = self
-            .converter
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut input = self.input.lock().unwrap_or_else(PoisonError::into_inner);
+        let Input {
+            converter,
+            reply: last,
+        } = &mut *input;
+        if !bytes.is_empty() && last.as_deref() != reply {
+            // The rest of a frame the last reply ended partway through never
+            // comes: this one's first bytes would be taken for it.
+            converter.drop_split_frame();
+            *last = reply.map(str::to_owned);
+        }
         let mut samples = self.shared.recycled(converter.samples_for(bytes.len()));
         converter.samples_into(bytes, &mut samples);
         // The converted samples become the queue's piece as they are.
         let queued = self.push_piece(reply, samples);
-        drop(converter);
+        drop(input);
         queued
     }
 
@@ -141,11 +161,8 @@ impl Playout {
     /// carries over.
     pub fn interrupt(&self) -> Interrupted {
         // The converter, then the state: the order `push_bytes` takes them in.
-        let mut converter = self
-            .converter
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        converter.reset();
+        let mut input = self.input.lock().unwrap_or_else(PoisonError::into_inner);
+        input.converter.reset();
         let (mut cut, taken) = self.shared.swap_all();
         // Idle now: a `wait_idle` in progress ends here, not at the system's
         // next pass, which may never come (nobody records).
@@ -160,7 +177,7 @@ impl Playout {
             .and_then(|i| cut.replies.get(i))
             .map_or((None, 0), |last| (last.key.clone(), last.heard(taken)));
         let discarded_frames = (cut.queue.len() / self.shared.channels()) as u64;
-        drop(converter);
+        drop(input);
         // Freed with the feeder's lock let go.
         cut.queue.clear();
         cut.replies.clear();
@@ -186,13 +203,17 @@ impl Playout {
 
     /// Waits until everything pushed has been taken by the system: true then,
     /// false if `deadline` passed first. For "speak, then wait until it's heard".
+    /// Part of a frame left at the end isn't waited for: it can't play until the
+    /// rest of it is pushed.
     pub fn wait_idle(&self, deadline: Instant) -> bool {
         self.shared.free_emptied(); // not kept until the next push
         let mut state = self.shared.lock();
         loop {
             self.shared.end_played_replies(&mut state);
             let taken = self.shared.inner.ring.taken();
-            if state.queue.is_empty() && state.replies.iter().all(|r| r.played(taken)) {
+            if state.queue.len() < self.shared.channels()
+                && state.replies.iter().all(|reply| taken >= reply.end())
+            {
                 return true;
             }
             // `stop_waits` rings the doorbell: the feeder wakes, pumps and

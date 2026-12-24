@@ -34,13 +34,20 @@ const QUEUE_SECONDS: usize = 600;
 /// What a voice agent pushes and interrupts. See [`crate::Device::playout`].
 pub struct Playout {
     shared: Arc<Shared>,
-    /// Converts what `push_bytes` is given (the playout's input format) to the
-    /// Device's own format (float at its rate and channels), keeping its state from
-    /// one push to the next.
-    converter: Mutex<Converter>,
+    input: Mutex<Input>,
     /// The thread that tops the Ring up each time the system's side rings the
     /// Device's doorbell; `None` for the tests' hand-driven playouts.
     feeder: Option<JoinHandle<()>>,
+}
+
+/// What takes the bytes `push_bytes` is given.
+struct Input {
+    /// Converts them (the playout's input format) to the Device's own format
+    /// (float at its rate and channels), keeping its state from one push to the
+    /// next.
+    converter: Converter,
+    /// The key of the reply the last bytes were for.
+    reply: Option<String>,
 }
 
 /// What the feeder and the app share.
@@ -192,8 +199,8 @@ impl Shared {
         }
         // Whole frames only: a frame still missing samples waits for its push.
         let take = room.min(state.queue.len() / channels);
-        // Dealt out to the replies in the order they were queued. A frame that
-        // straddles two replies (a key changed mid-frame) is the later one's.
+        // Dealt out to the replies in the order they were queued. Each starts on
+        // a whole frame (`push_piece`).
         let (total, at) = (take * channels, ring.written());
         let mut offset = 0;
         for reply in &mut state.replies {

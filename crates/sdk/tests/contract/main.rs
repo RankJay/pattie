@@ -63,6 +63,10 @@ mod pacing;
 mod playout;
 mod stop;
 mod streaming;
+mod timed_reads;
+
+/// One of the system's packets.
+const TEN_MS: Duration = Duration::from_millis(10);
 
 /// The system's pulls, 10 ms apart, as a test thread plays them.
 #[expect(

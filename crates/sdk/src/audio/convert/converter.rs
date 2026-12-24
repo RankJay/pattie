@@ -116,7 +116,13 @@ impl Converter {
     /// history, as a new converter would. For a Playout's interrupt: the next
     /// reply's bytes must not land after half a sample of the cut one.
     pub(crate) fn reset(&mut self) {
-        self.pending.clear();
+        self.drop_split_frame();
         self.resamplers.iter_mut().for_each(Resampler::restart);
+    }
+
+    /// Drops a frame split across calls, whose rest won't come; the stream goes
+    /// on with the next whole one.
+    pub(crate) fn drop_split_frame(&mut self) {
+        self.pending.clear();
     }
 }

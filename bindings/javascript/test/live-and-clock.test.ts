@@ -53,6 +53,35 @@ test('clock is null until the system runs, then a point on performance.now()', (
     assert.ok(Math.abs(next - ((clock?.at ?? 0) + 10)) < 1, `${next}`);
 });
 
+test('nextPlayTime is never in the past, even while nobody records', async () => {
+    const backend = new FakeBackend();
+    using mic = new Microphone('Agent Mic', { [BACKEND]: backend });
+    backend.systemRead(mic.id, 480);
+    await sleep(50); // the recording stopped: nobody takes audio now
+
+    const asked = performance.now();
+    const next = mic.nextPlayTime ?? 0;
+
+    assert.ok(next >= asked - 1, `${asked - next} ms in the past`);
+});
+
+test('readTimed counts the time an overflow took', async () => {
+    const backend = new FakeBackend();
+    using speaker = new Speaker('Agent Speaker', { [BACKEND]: backend });
+    const start = performance.now();
+    backend.systemWrite(speaker.id, ramp(4_096)); // fills it
+    backend.systemWrite(speaker.id, ramp(4_800)); // 100 ms, lost
+    const end = performance.now();
+
+    const firstAt = (await speaker.readTimed()).firstAt ?? 0;
+
+    const ago = (4_096 + 4_800) / 48;
+    assert.ok(
+        start - ago - 1 <= firstAt && firstAt <= end - ago + 1,
+        `${firstAt} in ${start - ago}..${end - ago}`,
+    );
+});
+
 test('readTimed says when the first frame it returns was played', async () => {
     const backend = new FakeBackend();
     using speaker = new Speaker('Agent Speaker', { [BACKEND]: backend });

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 mod builder;
 mod clock;
 mod inner;
+mod overflows;
 mod pull;
 mod reader;
 mod stats;
@@ -79,6 +80,9 @@ pub(crate) struct Inner {
     /// The system's pull, where the Backend lets the lead follow it
     /// (`Backend::lead_follows_pull`); `None` keeps the lead at `lead_frames`.
     pub(crate) pull: Option<Mutex<pull::PullWatch>>,
+    /// Where a Speaker's Overflows lie, as its reads found them: here, not in the
+    /// Reader, as the next Reader goes on from where the last one stopped.
+    overflows: Mutex<overflows::Overflows>,
     /// The Ring has one app-side party: a single Writer or Reader at a time.
     access_taken: AtomicBool,
     /// Set by [`Device::stop_waits`]: every app-side wait returns at once.
@@ -96,32 +100,6 @@ impl fmt::Debug for Device {
             .field("id", &self.inner.id)
             .field("kind", &self.inner.kind)
             .finish()
-    }
-}
-
-/// The time of frame `position`, from the clock pair `(frames, at)` at the
-/// Device's nominal `rate`: the pair is at most one pass old, too recent for
-/// drift to show.
-fn time_of(position: u64, clock: ClockPoint, rate: u32) -> Instant {
-    let rate = u64::from(rate);
-    let span = |frames: u64| Duration::from_nanos(frames * 1_000_000_000 / rate);
-    if position >= clock.frames {
-        clock.at + span(position - clock.frames)
-    } else {
-        clock
-            .at
-            .checked_sub(span(clock.frames - position))
-            .unwrap_or(clock.at)
-    }
-}
-
-impl Inner {
-    fn clock(&self) -> Option<ClockPoint> {
-        let (frames, ns) = self.ring.clock(self.kind == Kind::Microphone)?;
-        Some(ClockPoint {
-            frames,
-            at: crate::os::clock::to_instant(ns),
-        })
     }
 }
 

@@ -37,6 +37,10 @@ export class Playout implements Disposable {
      * once: how many of the microphone's frames were queued. `reply` names the
      * reply it belongs to (OpenAI's item id).
      *
+     * Each reply starts on a whole frame: part of one left at the end of the last
+     * reply is dropped. So push audio that runs on without a break under one name,
+     * or none: a new name partway through a frame turns the rest to noise.
+     *
      * @throws `PattieError` `CLOSED` once the playout or its microphone is closed.
      * @throws `TypeError` for a typed array that doesn't match the playout's encoding.
      */

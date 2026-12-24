@@ -113,14 +113,10 @@ impl Writer {
 
     /// When the system will take the next frame written (after what's already in
     /// the Ring), for keeping audio in step with video. `None` before the
-    /// system's first pass.
+    /// system's first pass. Never in the past: while nobody records it's now, the
+    /// earliest the system could take it.
     pub fn next_play_time(&self) -> Option<Instant> {
-        let clock = self.inner.clock()?;
-        Some(time_of(
-            self.inner.ring.written(),
-            clock,
-            self.inner.format.rate,
-        ))
+        self.inner.next_play_time()
     }
 
     /// Frames the system has taken from this Microphone since it was created:

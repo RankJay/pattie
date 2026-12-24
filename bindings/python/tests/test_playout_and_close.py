@@ -44,6 +44,22 @@ def test_wait_idle_is_true_once_everything_pushed_was_heard(
         done.set()
 
 
+def test_an_odd_byte_at_the_end_of_a_reply_does_not_garble_the_next(
+    backend: _testing.FakeBackend,
+) -> None:
+    done = threading.Event()
+    model = pattie.AudioFormat(48_000, "pcm16")
+    with pattie.Microphone("Agent Mic", format=model, _backend=backend) as mic:
+        heard = pull_in_background(backend, mic.id, done)
+        with mic.playout() as playout:
+            playout.push(b"\x00\x40" * 480 + b"\x7f", reply="item_1")
+            playout.push(b"\x00\x20" * 480, reply="item_2")
+            assert playout.wait_idle(timeout=10)
+        done.set()
+
+    assert [x for x in heard if x != 0] == [0.5] * 480 + [0.25] * 480
+
+
 def test_closing_from_another_thread_during_a_write_does_not_hang(
     backend: _testing.FakeBackend,
 ) -> None:

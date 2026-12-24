@@ -90,6 +90,7 @@ impl DeviceBuilder {
                 pull: backend
                     .lead_follows_pull()
                     .then(|| Mutex::new(pull::PullWatch::default())),
+                overflows: Mutex::default(),
                 access_taken: AtomicBool::new(false),
                 stopping: AtomicBool::new(false),
             }),

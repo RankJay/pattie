@@ -58,6 +58,27 @@ test('waitIdle resolves once everything pushed has been heard', async () => {
     assert.equal(await playout.waitIdle(), true);
 });
 
+test('an odd byte at the end of a reply does not garble the next one', async () => {
+    const backend = new FakeBackend();
+    using mic = new Microphone('Agent Mic', {
+        format: { rate: 48_000, encoding: 'pcm16' },
+        [BACKEND]: backend,
+    });
+    using playout = mic.playout();
+    const pcm16 = (level: number, frames: number) =>
+        Buffer.from(new Int16Array(frames).fill(level).buffer);
+    playout.push(Buffer.concat([pcm16(16_384, 480), Buffer.of(0x7f)]), { reply: 'item_1' });
+    playout.push(pcm16(8_192, 480), { reply: 'item_2' });
+    using system = pullInBackground(backend, mic.id);
+
+    assert.equal(await playout.waitIdle(), true);
+
+    assert.deepEqual(
+        system.heard.filter((sample) => sample !== 0),
+        [...Array.from({ length: 480 }, () => 0.5), ...Array.from({ length: 480 }, () => 0.25)],
+    );
+});
+
 test('a microphone has one writer: write() or a playout, not both', async () => {
     using mic = new Microphone('Agent Mic', { [BACKEND]: new FakeBackend() });
     mic.writeNowait(new Float32Array(480));

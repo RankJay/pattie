@@ -141,3 +141,49 @@ fn a_reply_that_never_pauses_keeps_one_piece_however_long_it_plays() {
     assert_eq!(cut_short.heard_frames, 48_000);
     assert!(lead > 480, "more than one pass fed it");
 }
+
+#[test]
+fn half_a_frame_at_the_end_of_a_reply_does_not_swap_the_next_ones_channels() {
+    let (backend, mic, playout) = setup_with(2);
+
+    playout.push_reply("item_1", &[0.1, 0.2, 0.3]); // ends on a left sample
+    let added = playout.push_reply("item_2", &[0.5, 0.6, 0.7, 0.8]);
+    playout.shared.pump();
+    let heard = backend.system_read(mic.id(), 3);
+
+    assert_eq!(added, 2);
+    assert_eq!(heard, Some(vec![0.1, 0.2, 0.5, 0.6, 0.7, 0.8]));
+    assert_eq!(playout.interrupt().heard_frames, 2, "all of item_2");
+}
+
+#[test]
+fn a_part_of_a_frame_pushed_in_several_pieces_is_dropped_whole() {
+    let (backend, mic, playout) = setup_with(4);
+    let last = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]; // a frame and three quarters
+
+    for sample in last {
+        playout.push_reply("item_1", &[sample]);
+    }
+    playout.push_reply("item_2", &[0.9; 4]);
+    playout.shared.pump();
+    let heard = backend.system_read(mic.id(), 2);
+
+    assert_eq!(heard, Some(vec![0.1, 0.2, 0.3, 0.4, 0.9, 0.9, 0.9, 0.9]));
+    assert_eq!(playout.queued_frames(), 0);
+}
+
+#[test]
+fn pushing_nothing_starts_no_reply() {
+    let (backend, mic, playout) = setup_with(2);
+    playout.push_reply("item_1", &[0.1, 0.2, 0.3]);
+
+    let added = playout.push_reply("item_2", &[]);
+    playout.push_reply("item_1", &[0.4]); // still the reply being pushed
+    playout.shared.pump();
+    let heard = backend.system_read(mic.id(), 2);
+    let cut = playout.interrupt();
+
+    assert_eq!(added, 0);
+    assert_eq!(heard, Some(vec![0.1, 0.2, 0.3, 0.4]));
+    assert_eq!((cut.reply, cut.heard_frames), (key("item_1"), 2));
+}
