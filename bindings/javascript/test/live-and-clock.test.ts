@@ -90,19 +90,29 @@ test('a Converter keeps its state between pieces, so a stream converts the same 
     assert.deepEqual(joined, Array.from(whole));
 });
 
-test('what a Converter returns is in memory V8 frees by itself, so a long loop holds none of it', () => {
-    const converter = new Converter(
-        { rate: 48_000, encoding: 'pcm16' },
-        { rate: 48_000, encoding: 'f32' },
-    );
-    const before = process.memoryUsage().arrayBuffers;
+// Electron leaves this count at 0, even for a plain Uint8Array. It takes no memory of
+// a native module's own either (napi-rs copies there), so it can't have the fault.
+const NO_COUNT = process.versions.electron ? 'Electron does not count ArrayBuffers' : false;
 
-    const second = converter.convert(new Int16Array(48_000));
+test(
+    'what a Converter returns is in memory V8 frees by itself, so a long loop holds none of it',
+    {
+        skip: NO_COUNT,
+    },
+    () => {
+        const converter = new Converter(
+            { rate: 48_000, encoding: 'pcm16' },
+            { rate: 48_000, encoding: 'f32' },
+        );
+        const before = process.memoryUsage().arrayBuffers;
 
-    // Memory of the native module's own isn't in this count, and is freed only
-    // once the event loop turns.
-    assert.ok(process.memoryUsage().arrayBuffers - before >= second.byteLength);
-});
+        const second = converter.convert(new Int16Array(48_000));
+
+        // Memory of the native module's own isn't in this count, and is freed only
+        // once the event loop turns.
+        assert.ok(process.memoryUsage().arrayBuffers - before >= second.byteLength);
+    },
+);
 
 test('sdkError makes the errors only a real driver gives, with their fixes', () => {
     const error = sdkError('DRIVER_NOT_INSTALLED');
