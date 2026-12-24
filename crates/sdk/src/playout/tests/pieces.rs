@@ -30,3 +30,18 @@ fn a_push_reuses_the_smallest_emptied_piece_that_fits_without_holding_far_more()
     empty(&[8_192]);
     assert_eq!(capacity_for(10), 8_192, "a small push may hold up to 8,192");
 }
+
+#[test]
+fn waiting_until_idle_gives_the_emptied_pieces_back() {
+    let (_backend, _mic, playout, _) = setup();
+    let mut state = playout.shared.lock();
+    state.queue.push(vec![0.5; 5_000]);
+    state.queue.take_to(&mut vec![0.0; 5_000]);
+    drop(state);
+
+    assert!(playout.wait_idle(Instant::now()));
+
+    let (spare, _) = playout.shared.swap_all();
+    assert!(spare.queue.spent.is_empty());
+    assert!(playout.shared.lock().queue.spent.is_empty());
+}

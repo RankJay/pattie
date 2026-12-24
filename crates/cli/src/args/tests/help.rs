@@ -64,6 +64,15 @@ fn help_for_one_command_shows_its_own_options_only() {
 }
 
 #[test]
+fn help_says_what_an_option_does() {
+    let rate = "\n  --rate <hz>     44100, 48000 or 96000; 48000 if not given\n";
+    for args in [&["help"][..], &["help", "mic"]] {
+        let help = shown(args);
+        assert!(help.contains(rate), "{args:?} gave:\n{help}");
+    }
+}
+
+#[test]
 fn help_for_measure_shows_all_it_measures() {
     let measure = shown(&["measure", "--help"]);
     assert_eq!(shown(&["help", "measure"]), measure);

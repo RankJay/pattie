@@ -72,6 +72,12 @@ exclude_re = [
     "<impl Drop for ProAudio>::drop",
     # Equivalent: two Instants a gap apart are never exactly equal to the limit.
     "replace > with >= in GapMeter::tick",
+    # Equivalent: a frame number's two halves don't overlap, so | and ^ agree.
+    "frame_check/mod\\.rs:\\d+:\\d+: replace \\| with \\^ in decode",
+    # Equivalent: no f32 from 1 up is exactly 0.01 off a whole number.
+    "frame_check/mod\\.rs:\\d+:\\d+: replace > with >= in field",
+    # A number exactly half of them all ahead is as far back: either is right.
+    "replace < with <= in Checker::take",
     # Equivalent: the IOCTL code's three bit fields don't overlap, so | and ^ agree.
     "replace \\| with \\^ in ioctl",
     # Equivalent: with one channel in (or out) the downmix (or upmix) leaves the

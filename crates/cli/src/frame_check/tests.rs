@@ -80,6 +80,22 @@ fn a_lost_packet_is_one_skip_of_its_frames() {
 }
 
 #[test]
+fn a_skip_is_counted_in_full_up_to_half_the_numbers_there_are() {
+    let half = 1 << 23; // of the 2^24 a stereo stream has
+    let (integrity, _) = check([0, half].map(Some), 2);
+    assert_eq!((integrity.skips, integrity.skipped_frames), (1, half - 1));
+}
+
+#[test]
+fn garbled_frames_count_once_the_numbers_have_begun() {
+    let mut checker = Checker::new(2);
+    for frame in [[0.7, 0.7], [1.0 / SCALE; 2], [0.7, 0.7], [0.7, 0.7]] {
+        checker.take(&frame);
+    }
+    assert_eq!(checker.integrity.garbled_frames, 2);
+}
+
+#[test]
 fn a_packet_played_twice_is_one_repeat() {
     let numbers = (0..960).chain(480..1440).map(Some);
     let mut checker = Checker::new(2);
@@ -130,6 +146,14 @@ fn numbers_unwrap_past_the_modulus() {
 }
 
 #[test]
+fn numbers_unwrap_wrap_after_wrap() {
+    // Mono numbers wrap every 4096 frames: 85 ms at 48 kHz.
+    let (integrity, seen) = check((0..3 * 4096).map(Some), 1);
+    assert_eq!(integrity.in_order, 3 * 4096 - 1);
+    assert_eq!(seen.last(), Some(&(3 * 4096 - 1)));
+}
+
+#[test]
 fn play_time_comes_from_the_last_clock_sample_before() {
     let clock = [
         ClockSample {
@@ -137,14 +161,14 @@ fn play_time_comes_from_the_last_clock_sample_before() {
             frames: 0,
         },
         ClockSample {
-            qpc_hns: 2_000_000,
+            qpc_hns: 2_000_500,
             frames: 4800,
-        }, // 100 ms later
+        }, // 100 ms of frames in 100.05 ms: the two disagree on when a frame plays
     ];
     // Frame 4800 + 48 at 48 kHz is 1 ms after the second sample.
     assert_eq!(
         wasapi_play_hns(&clock, 4848, 2_500_000, 48_000),
-        Some(2_010_000.0)
+        Some(2_010_500.0)
     );
     // Before the second sample, the first one is used.
     assert_eq!(

@@ -67,6 +67,8 @@ mod tests {
         let mut meter = GapMeter::new(Duration::ZERO);
         meter.tick();
         meter.pause();
+        let waiting = Instant::now();
+        while waiting.elapsed().is_zero() {} // the clock moves in 100 ns steps
 
         meter.tick();
 

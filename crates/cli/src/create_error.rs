@@ -45,6 +45,19 @@ mod tests {
     }
 
     #[test]
+    fn what_the_user_can_mend_comes_with_how() {
+        for (error, how) in [
+            (Error::AudioServerUnavailable, "`systemctl --user start"),
+            (Error::VersionMismatch, env!("CARGO_PKG_VERSION")),
+            (Error::DuplicateName, "pick another name"),
+            (Error::TooManyDevices, "stop an app that has one"),
+        ] {
+            let shown = create_error("the microphone", error);
+            assert!(shown.contains(how), "{shown}");
+        }
+    }
+
+    #[test]
     fn an_error_that_says_what_to_do_is_shown_as_it_is() {
         assert_eq!(
             create_error("the speaker", Error::BadName),
