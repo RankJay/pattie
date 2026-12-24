@@ -36,5 +36,9 @@ crates/sdk/core/
 crates/sdk/LICENSE
 crates/sdk/NOTICE
 
+# The licence, copied into the Python and npm packages by publish.yml and release.yml
+bindings/*/LICENSE
+bindings/*/NOTICE
+
 # Env variables
 .env

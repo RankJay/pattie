@@ -114,6 +114,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
+      - name: Copy the licence into the package
+        shell: bash
+        run: cp LICENSE NOTICE bindings/python/
       # One abi3 wheel per platform serves every CPython from 3.14 on. The
       # Fake backend stays out: plain features only.
       - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
@@ -214,8 +217,9 @@ jobs:
             test -f "native/pattie.$platform.node" || { echo "::error::missing pattie.$platform.node"; exit 1; }
           done
           ls -la native
-      - name: Pack
+      - name: Pack, with the licence
         run: |
+          cp ../../LICENSE ../../NOTICE .
           mkdir -p ../../target/npm
           npm pack --pack-destination ../../target/npm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

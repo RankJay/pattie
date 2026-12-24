@@ -33,8 +33,11 @@ interruption.
 - The sandbox launchers (Modal, E2B, Daytona, Vercel, Sprites) are untried. Each is
   written against its platform's current SDK or CLI, and the image they share passes
   locally in Docker, but no meeting has run on any of them yet.
-- Cloudflare is untried. What's still unproven, and why Teams rather than Zoom or Meet:
-  [.ai/research/cloud-meeting-agent.md](../../.ai/research/cloud-meeting-agent.md).
+- Cloudflare is untried. The open question is whether a meeting's audio gets out of the
+  container.
+
+Why Teams: a guest can join from Chrome without an account, and a detected bot waits in the
+lobby until the organizer admits it. Zoom and Meet are harder on a headless browser.
 
 ## What it does in a meeting
 

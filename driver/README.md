@@ -34,8 +34,8 @@ certificate is created), and catalog generation and deployment are disabled.
 `DriverVer`'s version comes from the build time unless
 `-p:PattieDriverVersion=a.b.c.d` sets it. A release goes through
 `release/make-attestation-cab.ps1 -Version a.b.c.d`, which builds
-with that version and packs the `.cab` for Microsoft's attestation signing
-(`.ai/ops/vm-steps.md`, section H).
+with that version and packs the `.cab` for Microsoft's attestation signing. Sign the
+`.cab` with an EV (Extended Validation) certificate and submit it in Partner Center.
 
 On a machine, the driver goes on with `pattie-cli install <package folder>` and
 comes off with `pattie-cli uninstall`, both as administrator (ADR 0016): install
@@ -54,13 +54,14 @@ driver of the same or a newer version.
 - Tracing is TraceLogging (ETW) and stays in production builds: it costs nothing
   until a session listens. Events come only from lifecycle callbacks; the timer pass
   just updates counters. The provider must be unregistered on every `DriverEntry`
-  failure and on unload, or the system crashes later (`src/entry.c`). Recording
-  and reading it: `.ai/ops/vm-steps.md`, section G.
+  failure and on unload, or the system crashes later (`src/entry.c`). Record
+  it in the VM with `vm/trace-run.ps1`; read it on the host with `vm/analyze-trace.ps1`.
 
 ## Checked in the test VM (2026-11-07)
 
 First load and the six checks, in a VMware guest with test signing and Driver
-Verifier (`.ai/ops/vm-steps.md`; what it took: `.ai/ops/vm-findings.md`, ADR 0013):
+Verifier (ADR 0013). `vm/make-test-package.ps1` builds the package for it, and
+`vm/install-in-vm.ps1` installs it there:
 
 1. A runtime child shows up as an audio endpoint: passes.
 2. The endpoint is named after the Device and carries the app's audio (the CLI's
