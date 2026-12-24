@@ -84,3 +84,46 @@ fn a_piece_that_completes_no_frame_of_several_channels_adds_nothing() {
     }
     assert_eq!(pieces, whole);
 }
+
+#[test]
+fn a_reset_converter_is_as_good_as_new() {
+    // Mid-frame and mid-filter: none of the first stream shows in the second.
+    let (from, to) = (
+        format(44_100, 2, Encoding::I16),
+        format(48_000, 2, Encoding::F32),
+    );
+    let bytes = signal(from);
+    let mut used = Converter::new(from, to).expect("a supported format");
+    used.samples(&bytes[..1_003]);
+    used.reset();
+    let mut new = Converter::new(from, to).expect("a supported format");
+
+    assert_eq!(used.samples(&bytes), new.samples(&bytes));
+}
+
+#[test]
+fn a_working_buffer_past_a_second_of_the_largest_format_isnt_kept() {
+    const MOST: usize = 768_000; // 96 kHz, 8 channels
+    let (from, to) = (
+        format(96_000, 2, Encoding::MuLaw),
+        format(48_000, 2, Encoding::F32),
+    );
+    let mut converter = Converter::new(from, to).expect("a supported format");
+    // What the buffers hold after a 10 ms call, having grown to `capacity` before.
+    let mut held_after = |capacity: usize| {
+        converter.decoded = Vec::with_capacity(capacity);
+        converter.channel = Vec::with_capacity(capacity);
+        converter
+            .resampled
+            .fill_with(|| Vec::with_capacity(capacity));
+        assert_eq!(converter.samples(&[0x80; 2 * 960]).len(), 2 * 480);
+        [&converter.decoded, &converter.channel]
+            .into_iter()
+            .chain(&converter.resampled)
+            .map(Vec::capacity)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(held_after(MOST), [MOST; 4]);
+    assert_eq!(held_after(MOST + 1), [0; 4]);
+}

@@ -1,4 +1,4 @@
-//! mic, speaker, install and uninstall, rates and channels, the usage text.
+//! mic, speaker, install and uninstall, rates and channels, where options go.
 
 use super::super::*;
 
@@ -47,10 +47,30 @@ fn speaker_install_and_uninstall_parse() {
 }
 
 #[test]
-fn anything_else_shows_the_usage() {
-    for args in [&[][..], &["mic"], &["uninstall", "now"], &["play", "x"]] {
-        assert_eq!(parse(args), Err(USAGE.to_string()), "{args:?}");
+fn options_go_before_or_after_the_name_with_a_space_or_an_equals_sign() {
+    let expected = parse(&["mic", "M", "--tone", "1000", "--rate", "44100"]);
+    assert!(expected.is_ok());
+    let same: [&[&str]; 3] = [
+        &["mic", "--tone", "1000", "--rate", "44100", "M"],
+        &["mic", "--rate=44100", "M", "--tone=1000"],
+        &["mic", "--rate=44100", "--tone=1000", "--", "M"],
+    ];
+    for args in same {
+        assert_eq!(parse(args), expected, "{args:?}");
     }
+}
+
+#[test]
+fn a_name_may_start_with_a_dash() {
+    assert!(matches!(
+        parse(&["speaker", "-5 dB"]),
+        Ok(Command::Speaker { name: "-5 dB", .. })
+    ));
+    // Two dashes are an option's, unless a bare `--` came first.
+    assert!(matches!(
+        parse(&["speaker", "--", "--help"]),
+        Ok(Command::Speaker { name: "--help", .. })
+    ));
 }
 
 #[test]
@@ -117,16 +137,6 @@ fn a_rate_or_channel_count_a_device_cannot_run_at_is_refused() {
         let error = parse(&["speaker", "S", "--channels", channels]).unwrap_err();
         assert_eq!(error, "--channels needs 1 to 8", "{channels}");
     }
-    // Options belong to their commands.
-    assert_eq!(
-        parse(&["speaker", "S", "--tone", "440"]),
-        Err(USAGE.to_string())
-    );
-    assert_eq!(
-        parse(&["mic", "M", "--seconds", "5"]),
-        Err(USAGE.to_string())
-    );
-    assert_eq!(parse(&["mic", "M", "--rate"]), Err(USAGE.to_string()));
 }
 
 #[test]

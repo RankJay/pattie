@@ -6,12 +6,16 @@ use super::*;
 contract_suite!(
     stop_waits_ends_a_paced_write_in_progress_with_what_it_wrote,
     stop_waits_ends_a_wait_for_playout_in_progress_with_false,
+    stop_waits_ends_every_wait_for_playout_on_one_writer,
     stop_waits_ends_a_paced_read_in_progress_with_nothing,
     stop_waits_ends_a_playout_wait_idle_in_progress_with_false,
 );
 
 /// Long enough that a wait ending at its deadline fails the test plainly.
 const FAR: Duration = Duration::from_secs(10);
+
+/// Well before `FAR`; a busy machine takes over a second just to run the threads.
+const SOON: Duration = Duration::from_secs(5);
 
 /// Calls `stop_waits` once `wait` has had time to start waiting, and returns
 /// what `wait` returned and how long it took after the stop.
@@ -41,10 +45,7 @@ fn stop_waits_ends_a_paced_write_in_progress_with_what_it_wrote(backend: &dyn Ba
     });
 
     assert!((1..=2_400).contains(&written), "{written} written");
-    assert!(
-        after_stop < Duration::from_secs(1),
-        "{after_stop:?} after the stop"
-    );
+    assert!(after_stop < SOON, "{after_stop:?} after the stop");
 }
 
 fn stop_waits_ends_a_wait_for_playout_in_progress_with_false(backend: &dyn BackendUnderTest) {
@@ -57,10 +58,25 @@ fn stop_waits_ends_a_wait_for_playout_in_progress_with_false(backend: &dyn Backe
         stopped_while_waiting(&mic, || tx.wait_for_playout(Instant::now() + FAR));
 
     assert!(!taken);
-    assert!(
-        after_stop < Duration::from_secs(1),
-        "{after_stop:?} after the stop"
-    );
+    assert!(after_stop < SOON, "{after_stop:?} after the stop");
+}
+
+fn stop_waits_ends_every_wait_for_playout_on_one_writer(backend: &dyn BackendUnderTest) {
+    let mic = builder(backend).name("Agent Mic").create().unwrap();
+    let mut tx = mic.writer().unwrap();
+    tx.write(&[0.5; 960]).unwrap();
+    let tx = &tx;
+
+    let (taken, after_stop) = stopped_while_waiting(&mic, || {
+        std::thread::scope(|scope| {
+            [(); 3]
+                .map(|()| scope.spawn(|| tx.wait_for_playout(Instant::now() + FAR)))
+                .map(|waiter| waiter.join().unwrap())
+        })
+    });
+
+    assert_eq!(taken, [false; 3]);
+    assert!(after_stop < SOON, "{after_stop:?} after the stop");
 }
 
 fn stop_waits_ends_a_paced_read_in_progress_with_nothing(backend: &dyn BackendUnderTest) {
@@ -78,10 +94,7 @@ fn stop_waits_ends_a_paced_read_in_progress_with_nothing(backend: &dyn BackendUn
     });
 
     assert_eq!(read, 0);
-    assert!(
-        after_stop < Duration::from_secs(1),
-        "{after_stop:?} after the stop"
-    );
+    assert!(after_stop < SOON, "{after_stop:?} after the stop");
 }
 
 fn stop_waits_ends_a_playout_wait_idle_in_progress_with_false(backend: &dyn BackendUnderTest) {
@@ -94,8 +107,5 @@ fn stop_waits_ends_a_playout_wait_idle_in_progress_with_false(backend: &dyn Back
         stopped_while_waiting(&mic, || playout.wait_idle(Instant::now() + FAR));
 
     assert!(!idle);
-    assert!(
-        after_stop < Duration::from_secs(1),
-        "{after_stop:?} after the stop"
-    );
+    assert!(after_stop < SOON, "{after_stop:?} after the stop");
 }

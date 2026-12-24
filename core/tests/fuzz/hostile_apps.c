@@ -192,11 +192,12 @@ static void stream(world *w, cursor *c)
         return;
     }
     memset(buffer, 0, bytes > 0 ? bytes : 1u);
-    switch (op % 5u) {
+    switch (op % 6u) {
     case 0: pattie_ring_read(ring, (float *)buffer, count); break;
     case 1: pattie_ring_read_pcm16(ring, (int16_t *)buffer, count); break;
     case 2: pattie_ring_write(ring, (const float *)buffer, count); break;
     case 3: pattie_ring_write_pcm16(ring, (const int16_t *)buffer, count); break;
+    case 4: pattie_ring_write_silence(ring, count); break;
     default: pattie_ring_skip_stale(ring, count); break;
     }
     free(buffer);

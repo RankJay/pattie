@@ -6,7 +6,7 @@ mod capture;
 mod render;
 
 pub(super) use capture::capture_clicks;
-pub(super) use render::render_clicks;
+pub(super) use render::{render_clicks, render_frame_numbers};
 
 /// An event-driven, shared-mode audio client on `device`, as a typical app opens it.
 struct Stream {

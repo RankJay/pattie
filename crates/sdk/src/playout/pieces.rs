@@ -1,8 +1,9 @@
 //! The Playout's queue of pushed pieces, and reusing the pieces the feeder
 //! has emptied.
 
-use super::Shared;
+use super::{Shared, State};
 use std::collections::VecDeque;
+use std::sync::{MutexGuard, PoisonError};
 
 /// The audio waiting for the Ring (interleaved), oldest first, as one piece per
 /// push. `push` copies its piece before taking the lock and only links it in
@@ -17,7 +18,7 @@ pub(super) struct Queue {
     /// Samples waiting, in all pieces.
     len: usize,
     /// Pieces the feeder emptied, freed once it has let go of the lock.
-    spent: Vec<Vec<f32>>,
+    pub(super) spent: Vec<Vec<f32>>,
 }
 
 impl Queue {
@@ -62,42 +63,61 @@ impl Queue {
         self.pieces.iter().flatten().skip(skip)
     }
 
-    /// The pieces emptied since the last call, to free outside the lock.
-    pub(super) fn take_spent(&mut self) -> Vec<Vec<f32>> {
-        std::mem::take(&mut self.spent)
+    /// Swaps the pieces emptied since the last call for `other`'s list, which
+    /// has none: nothing is allocated or freed under the lock.
+    pub(super) fn swap_spent(&mut self, other: &mut Queue) {
+        std::mem::swap(&mut self.spent, &mut other.spent);
     }
 
-    /// Empties the queue; returns its pieces, to free outside the lock.
-    pub(super) fn clear(&mut self) -> Vec<Vec<f32>> {
-        let mut all = self.take_spent();
-        all.extend(self.pieces.drain(..));
-        self.taken = 0;
-        self.len = 0;
-        all
+    /// Drops everything, but keeps the room of its lists.
+    pub(super) fn clear(&mut self) {
+        self.pieces.clear();
+        self.spent.clear();
+        (self.taken, self.len) = (0, 0);
     }
 }
 
 impl Shared {
     /// An empty buffer with room for `len` samples, on the app's thread: a
-    /// piece the feeder emptied if one fits without holding far more than
-    /// asked (no allocation, and its pages are already in memory), else a new
-    /// one. The other emptied pieces are freed here, outside the lock.
+    /// piece the feeder emptied if one fits (no allocation, and its pages are
+    /// already in memory), else a new one: the smallest that fits without
+    /// holding far more than asked. The others are freed here.
     pub(super) fn recycled(&self, len: usize) -> Vec<f32> {
-        let spent = self.lock().queue.take_spent();
-        let mut best: Option<Vec<f32>> = None;
-        for piece in spent {
-            let fits = piece.capacity() >= len && piece.capacity() <= 2 * len.max(4_096);
-            if fits
-                && best
-                    .as_ref()
-                    .is_none_or(|b| piece.capacity() < b.capacity())
-            {
-                best = Some(piece);
-            }
-        }
+        let fits = len..=2 * len.max(4_096);
+        let mut spare = self.swap_emptied();
+        let emptied = &mut spare.queue.spent;
+        let best = (0..emptied.len())
+            .filter(|&i| fits.contains(&emptied[i].capacity()))
+            .min_by_key(|&i| emptied[i].capacity())
+            .map(|i| emptied.swap_remove(i));
+        emptied.clear();
+        drop(spare);
         let mut piece = best.unwrap_or_default();
         piece.clear();
         piece.reserve(len);
         piece
+    }
+
+    /// Frees the pieces the feeder has emptied, on the app's thread.
+    pub(super) fn free_emptied(&self) {
+        self.swap_emptied().queue.spent.clear();
+    }
+
+    /// Puts the pieces the feeder has emptied into the app's `spare`.
+    fn swap_emptied(&self) -> MutexGuard<'_, State> {
+        let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        self.lock().queue.swap_spent(&mut spare.queue);
+        spare
+    }
+
+    /// Puts everything queued, with its replies, into the app's `spare`, and
+    /// returns it with how much of the Ring the system had taken then.
+    pub(super) fn swap_all(&self) -> (MutexGuard<'_, State>, u64) {
+        let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.lock();
+        std::mem::swap(&mut *state, &mut *spare);
+        let taken = self.inner.ring.taken();
+        drop(state);
+        (spare, taken)
     }
 }

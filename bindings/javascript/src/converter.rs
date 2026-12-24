@@ -1,10 +1,17 @@
 //! `Converter`: the SDK's format converter, for audio that isn't a Device's.
 
 use super::*;
+use napi::bindgen_prelude::Uint8ArraySlice;
 
 #[napi]
 pub struct Converter {
-    inner: Mutex<sdk::Converter>,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    converter: sdk::Converter,
+    /// What a call converts, kept from call to call.
+    converted: Vec<u8>,
 }
 
 #[napi]
@@ -15,16 +22,28 @@ impl Converter {
     pub fn new(source: Format, target: Format) -> Result<Converter> {
         let converter = sdk::Converter::new(source.sdk()?, target.sdk()?).map_err(to_js)?;
         Ok(Converter {
-            inner: Mutex::new(converter),
+            inner: Mutex::new(Inner {
+                converter,
+                converted: Vec::new(),
+            }),
         })
     }
 
     /// The bytes of `data` in the target format. It keeps its state from one
     /// call to the next, so a stream converts the same in any pieces.
+    ///
+    /// Copied into memory of V8's own, which it frees as it collects: Rust's is
+    /// freed only once the event loop turns, so a loop converting a long
+    /// recording would hold all of it.
     #[napi]
-    pub fn convert(&self, data: &[u8]) -> Uint8Array {
-        let mut converted = Vec::new();
-        lock(&self.inner).convert(data, &mut converted);
-        Uint8Array::new(converted)
+    pub fn convert<'env>(&self, env: &'env Env, data: &[u8]) -> Result<Uint8ArraySlice<'env>> {
+        let mut inner = lock(&self.inner);
+        let Inner {
+            converter,
+            converted,
+        } = &mut *inner;
+        converted.clear();
+        converter.convert(data, converted);
+        Uint8ArraySlice::copy_from(env, converted)
     }
 }

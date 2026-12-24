@@ -1,5 +1,6 @@
 // Speaker: a virtual speaker other apps play to.
 
+import { checkType, MAX_CHANNELS, whole } from './arguments.js';
 import { type AudioArray, audioArray } from './bytes.js';
 import { type AudioFormat, DEVICE_FORMAT, type Encoding, nativeFormat } from './format.js';
 import {
@@ -51,12 +52,14 @@ export class Speaker<E extends Encoding = 'f32'>
      * @throws `PattieError` `DRIVER_NOT_INSTALLED` (Windows) or
      * `AUDIO_SERVER_UNAVAILABLE` (Linux); `DUPLICATE_NAME` if a speaker has the
      * name; `TOO_MANY_DEVICES`; `BAD_NAME`; `UNSUPPORTED_FORMAT`.
-     * @throws `TypeError` for a `format` with an unknown encoding.
+     * @throws `TypeError` for an argument of the wrong type, or an unknown encoding.
      */
     constructor(name: string, options: SpeakerOptions<E> = {}) {
         const backend = backendOf(options[BACKEND]);
         const rate = options.rate ?? DEVICE_FORMAT.rate;
         const channels = options.channels ?? DEVICE_FORMAT.channels;
+        checkType('name', name, 'string');
+        const device = [whole('rate', rate), whole('channels', channels, MAX_CHANNELS)] as const;
         this.#rate = rate;
         this.#channels = channels;
         this.#format = Object.freeze({
@@ -64,7 +67,7 @@ export class Speaker<E extends Encoding = 'f32'>
             ...(options.format ?? { ...DEVICE_FORMAT, rate, channels }),
         });
         this.#native = call(
-            () => new native.Speaker(name, rate, channels, nativeFormat(options.format), backend),
+            () => new native.Speaker(name, ...device, nativeFormat(options.format), backend),
         );
     }
 

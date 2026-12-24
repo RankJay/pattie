@@ -11,7 +11,12 @@ fn package_inf(package: &str) -> Result<PathBuf, String> {
         path.to_path_buf()
     };
     let inf = std::path::absolute(&inf).map_err(|e| format!("{}: {e}", inf.display()))?;
-    let bytes = std::fs::read(&inf).map_err(|e| format!("can't read {}: {e}", inf.display()))?;
+    let bytes = std::fs::read(&inf).map_err(|e| {
+        format!(
+            "can't read {}: {e}. Give the folder that holds pattie.inf, or pattie.inf itself",
+            inf.display()
+        )
+    })?;
     if !inf_lists_hardware_id(&decode_inf(&bytes), ROOT_HARDWARE_ID) {
         return Err(format!(
             "{} is not the Pattie driver's INF (no {ROOT_HARDWARE_ID})",
@@ -24,8 +29,9 @@ fn package_inf(package: &str) -> Result<PathBuf, String> {
 /// Installs the package (its folder or `pattie.inf`) on the root device,
 /// creating that device if there is none. `log` gets each step's line.
 pub fn install(package: &str, log: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
-    require_admin()?;
+    // Read first: a mistyped path is told without a trip to an administrator shell.
     let inf = package_inf(package)?;
+    require_admin()?;
 
     let existing = {
         let set = DeviceSet::all()?;
@@ -93,5 +99,27 @@ pub fn install(package: &str, log: &mut dyn FnMut(&str)) -> Result<Outcome, Stri
             }
             Err(message)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Safe anywhere, elevated or not: a package that can't be read is refused
+    /// before anything on the machine is looked at or changed.
+    #[test]
+    fn a_wrong_package_is_told_before_administrator_rights_are_asked_for() {
+        let mut lines = Vec::new();
+
+        let error = install(r"no\such\package", &mut |line| lines.push(line.to_string()));
+
+        let error = error.unwrap_err();
+        assert!(error.contains(r"no\such\package"), "{error}");
+        assert!(
+            error.contains("the folder that holds pattie.inf"),
+            "{error}"
+        );
+        assert_eq!(lines, Vec::<String>::new());
     }
 }

@@ -19,8 +19,9 @@ class _Devices:
 
     def open(self) -> None:
         params = self._params
+        made: pattie.Microphone | None = None
         if params.audio_out_enabled and (self.microphone is None or self.microphone.closed):
-            self.microphone = pattie.Microphone(
+            made = self.microphone = pattie.Microphone(
                 params.mic_name,
                 rate=params.device_rate,
                 channels=params.device_channels,
@@ -28,12 +29,17 @@ class _Devices:
                 _backend=self._backend,
             )
         if params.audio_in_enabled and (self.speaker is None or self.speaker.closed):
-            self.speaker = pattie.Speaker(
-                params.speaker_name,
-                rate=params.device_rate,
-                channels=params.device_channels,
-                _backend=self._backend,
-            )
+            try:
+                self.speaker = pattie.Speaker(
+                    params.speaker_name,
+                    rate=params.device_rate,
+                    channels=params.device_channels,
+                    _backend=self._backend,
+                )
+            except Exception:
+                if made is not None:
+                    made.close()  # both or neither: a retry finds the name free
+                raise
 
     def close_microphone(self) -> None:
         if self.microphone is not None:

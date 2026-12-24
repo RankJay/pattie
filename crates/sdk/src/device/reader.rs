@@ -46,9 +46,7 @@ impl Reader {
     /// system makes, not by polling), or 0 once `deadline` passes (or at once if
     /// `out` can't hold a whole frame).
     pub fn read_paced(&mut self, out: &mut [f32], deadline: Instant) -> Result<usize, Error> {
-        // As for `write_paced`: once rung, the thread runs at once, even while the
-        // audio engine's own MMCSS threads are busy with the same packet.
-        let _pro_audio = ProAudio::register();
+        let mut pro_audio = None;
         loop {
             let read = self.inner.ring.read(out);
             if read > 0 || out.len() < self.inner.ring.channels() {
@@ -58,6 +56,9 @@ impl Reader {
             if now >= deadline || self.inner.stopped() {
                 return Ok(0);
             }
+            // As for `write_paced`: once rung, the thread runs at once, even while
+            // the audio engine's own MMCSS threads are busy with the same packet.
+            pro_audio.get_or_insert_with(ProAudio::register);
             self.inner.doorbell.wait(Some(deadline - now));
         }
     }

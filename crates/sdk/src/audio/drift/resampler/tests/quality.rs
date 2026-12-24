@@ -59,3 +59,18 @@ fn changing_the_correction_mid_tone_leaves_no_click() {
     let snr = snr_db(&out, &positions);
     assert!(snr > 90.0, "SNR {snr:.1} dB");
 }
+
+#[test]
+fn a_steady_level_keeps_its_level_at_every_fraction() {
+    let mut resampler = AdaptiveResampler::new(1);
+    resampler.set_ppm(MAX_PPM); // over 60,000 frames it passes every fraction
+    let mut input: VecDeque<f32> = vec![1.0; 60_100].into();
+    let out = resampler.pull(&mut input, 60_000);
+
+    // Past the first inputs, which still mix with the silence before them.
+    let worst = out[2 * HALF..]
+        .iter()
+        .map(|s| (s - 1.0).abs())
+        .fold(0.0, f32::max);
+    assert!(worst <= f32::EPSILON, "off by {worst}");
+}

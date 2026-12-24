@@ -5,8 +5,7 @@
 .agents/
 .claude/
 docs/
-assets/demo-video/
-assets/launch/
+assets/**/*
 
 # Python binding: uv's virtual environment and build output
 bindings/python/.venv/
@@ -32,8 +31,10 @@ bindings/javascript/npm/
 **/*node_modules/
 **/*dist/
 
-# The SDK crate's copy of the C core, made by publish.yml for `cargo publish`
+# The SDK crate's copy of the C core and the licence, made by publish.yml for `cargo publish`
 crates/sdk/core/
+crates/sdk/LICENSE
+crates/sdk/NOTICE
 
 # Env variables
 .env

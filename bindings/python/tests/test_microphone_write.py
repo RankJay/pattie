@@ -3,6 +3,7 @@ Speaker is in test_speaker_read.py. The rules themselves (pacing, conversion) ar
 tested in Rust; these tests check that Python reaches them correctly."""
 
 import array
+import ctypes
 import logging
 import re
 import threading
@@ -33,6 +34,43 @@ def test_write_takes_any_bytes_like_object(backend: _testing.FakeBackend) -> Non
         assert mic.write(memoryview(bytearray(floats([0.5] * 100)))) == 100
 
 
+def test_write_takes_one_channel_of_a_stereo_array(backend: _testing.FakeBackend) -> None:
+    """Every other sample: a buffer that isn't one run of memory."""
+    stereo = array.array("f", [0.25, -1.0] * 100)
+
+    with pattie.Microphone("Agent Mic", _backend=backend) as mic:
+        assert mic.write(memoryview(stereo)[::2]) == 100
+        taken = backend.system_read(mic.id, 100)
+
+    assert taken is not None
+    assert as_floats(taken) == [0.25] * 100
+
+
+def big_endian(samples: list[float]) -> ctypes.Array[ctypes.c_float]:
+    return (ctypes.c_float.__ctype_be__ * len(samples))(*samples)
+
+
+@pytest.mark.parametrize("step", [1, 2])
+def test_write_refuses_big_endian_audio(backend: _testing.FakeBackend, step: int) -> None:
+    """Some WAV and AIFF readers give it; read as little-endian it's loud noise."""
+    data = memoryview(big_endian([0.25] * 200))[::step]
+
+    with (
+        pattie.Microphone("Agent Mic", _backend=backend) as mic,
+        pytest.raises(ValueError, match="big-endian"),
+    ):
+        mic.write_nowait(data)
+
+
+def test_write_takes_big_endian_single_bytes(backend: _testing.FakeBackend) -> None:
+    """One byte has no order: mu-law marked big-endian is still mu-law."""
+    ulaw = pattie.AudioFormat(8_000, "ulaw")
+    data = (ctypes.c_uint8.__ctype_be__ * 80)()
+
+    with pattie.Microphone("Agent Mic", format=ulaw, _backend=backend) as mic:
+        assert mic.write_nowait(data) > 0
+
+
 def test_write_refuses_text(backend: _testing.FakeBackend) -> None:
     with (
         pattie.Microphone("Agent Mic", _backend=backend) as mic,
@@ -54,9 +92,9 @@ def test_write_waits_for_the_system_and_drops_nothing(backend: _testing.FakeBack
         done.set()
         stats = mic.stats
 
-    # The system took silence until the first write; after that, all of it.
-    start = next(i for i, x in enumerate(taken) if x != 0)
-    assert taken[start : start + len(second)] == pytest.approx(second)
+    # All of it, in order. The system also took silence: before the first write,
+    # and wherever a loaded machine ran the writing thread late.
+    assert [x for x in taken if x] == pytest.approx([x for x in second if x])
     assert stats.overflow_frames == 0
 
 
@@ -135,7 +173,7 @@ def test_strict_raises_audio_lost_instead_of_logging(backend: _testing.FakeBacke
 def test_a_microphone_has_one_writer(backend: _testing.FakeBackend) -> None:
     with pattie.Microphone("Agent Mic", _backend=backend) as mic:
         mic.write(floats([0.1] * 10))
-        with pytest.raises(pattie.AlreadyTaken, match="one writer"):
+        with pytest.raises(pattie.AlreadyTaken, match="live_writer"):
             mic.playout()
 
 

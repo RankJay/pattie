@@ -24,5 +24,6 @@ fn setup() -> (FakeBackend, Device, Playout, u64) {
 
 mod convert;
 mod interrupt;
+mod pieces;
 mod push;
 mod replies;

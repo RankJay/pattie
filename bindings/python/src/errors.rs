@@ -133,7 +133,7 @@ pub(crate) fn to_py(error: sdk::Error) -> PyErr {
         )),
         sdk::Error::WrongKind => WrongKind::new_err(text),
         sdk::Error::AlreadyTaken => AlreadyTaken::new_err(format!(
-            "{text}: a Microphone has one writer, either write() or a playout(); a Speaker has one reader"
+            "{text}: a Microphone has one writer, either write(), a playout() or a live_writer(); a Speaker has one reader"
         )),
         sdk::Error::System => SystemRefused::new_err(text),
         // Windows refused for now, not for good; its message says to retry.

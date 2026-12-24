@@ -47,6 +47,9 @@ pub struct Playout {
 struct Shared {
     inner: Arc<Inner>,
     state: Mutex<State>,
+    /// The app's side swaps it, or a list of it, for `state`'s: empty between
+    /// calls, only room. Locked before `state`, never by the feeder.
+    spare: Mutex<State>,
     /// Notified after each feeding pass, for `wait_idle`: the feeder is the
     /// doorbell's one waiter.
     progress: Condvar,
@@ -65,8 +68,8 @@ struct State {
 }
 
 /// One reply: its key, if the app gave one; where its audio went in the Ring,
-/// one `(position, frames)` piece per feeding pass, so silence written between
-/// pieces never counts as heard; and its samples still in the queue.
+/// one `(position, frames)` piece per run of passes with no silence between, so
+/// silence never counts as heard; and its samples still in the queue.
 struct Reply {
     key: Option<String>,
     pieces: Vec<(u64, u64)>,
@@ -79,6 +82,16 @@ impl Reply {
             key: key.map(str::to_owned),
             pieces: Vec::new(),
             queued: 0,
+        }
+    }
+
+    /// The next `frames` of it went into the Ring at `at`: the last piece grows,
+    /// unless silence came between. One piece a pass would grow without end in a
+    /// reply that never pauses (8 MB an hour).
+    fn place(&mut self, at: u64, frames: u64) {
+        match self.pieces.last_mut() {
+            Some((start, length)) if *start + *length == at => *length += frames,
+            _ => self.pieces.push((at, frames)),
         }
     }
 
@@ -190,7 +203,7 @@ impl Shared {
             let n = reply.queued.min(total - offset);
             let (first, end) = (offset / channels, (offset + n) / channels);
             if end > first {
-                reply.pieces.push((at + first as u64, (end - first) as u64));
+                reply.place(at + first as u64, (end - first) as u64);
             }
             reply.queued -= n;
             offset += n;

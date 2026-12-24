@@ -1,10 +1,58 @@
 //! `Playout` and `Interrupted`: a voice agent's output (ADR 0020).
 
 use super::*;
+use std::time::{Duration, Instant};
+
+/// The longest `waitIdle` holds the Playout at a time, and so the longest
+/// `close()` waits for it: about one pass of the system.
+const IDLE_PIECE: Duration = Duration::from_millis(10);
 
 /// A Playout's SDK object, shared by the JavaScript Playout and the microphone
-/// that handed it out, so closing the microphone ends it too. `None` once closed.
-pub(crate) type PlayoutSlot = Arc<Mutex<Option<Arc<sdk::Playout>>>>;
+/// that handed it out, so closing the microphone ends it too.
+pub(crate) struct PlayoutSlot {
+    /// `None` once closed.
+    playout: Mutex<Option<Arc<sdk::Playout>>>,
+    /// Held through each piece of a `waitIdle`, which has the Playout too.
+    waiting: Mutex<()>,
+}
+
+impl PlayoutSlot {
+    pub(crate) fn new(playout: sdk::Playout) -> PlayoutSlot {
+        PlayoutSlot {
+            playout: Mutex::new(Some(Arc::new(playout))),
+            waiting: Mutex::new(()),
+        }
+    }
+
+    fn get(&self) -> Option<Arc<sdk::Playout>> {
+        lock(&self.playout).clone()
+    }
+
+    /// Ends the Playout. A `waitIdle` in progress lets go of it first, so the
+    /// writer (and a closed microphone's Device) is free when this returns.
+    pub(crate) fn close(&self) {
+        let playout = lock(&self.playout).take();
+        drop(lock(&self.waiting));
+        drop(playout);
+    }
+
+    /// Waits until everything pushed has been heard: false if closed or
+    /// cancelled first.
+    fn wait_idle(&self, cancelled: &Cancelled) -> bool {
+        loop {
+            let _waiting = lock(&self.waiting);
+            let Some(playout) = self.get() else {
+                return false;
+            };
+            if playout.wait_idle(Instant::now() + IDLE_PIECE) {
+                return true;
+            }
+            if cancelled.get() {
+                return false;
+            }
+        }
+    }
+}
 
 /// What `interrupt()` cut: the reply listeners were hearing, how much of it they
 /// heard, and how much was dropped before it reached them.
@@ -24,19 +72,19 @@ pub struct Interrupted {
 
 #[napi]
 pub struct Playout {
-    slot: PlayoutSlot,
+    slot: Arc<PlayoutSlot>,
     /// The microphone's thread: a Microphone has one writer, so it's free.
     waits: Arc<Waits>,
 }
 
 impl Playout {
-    pub(crate) fn new(slot: PlayoutSlot, waits: Arc<Waits>) -> Playout {
+    pub(crate) fn new(slot: Arc<PlayoutSlot>, waits: Arc<Waits>) -> Playout {
         Playout { slot, waits }
     }
 
     fn get(&self) -> Result<Arc<sdk::Playout>> {
-        lock(&self.slot)
-            .clone()
+        self.slot
+            .get()
             .ok_or_else(|| coded("CLOSED", "this Playout is closed"))
     }
 }
@@ -75,21 +123,7 @@ impl Playout {
         let cancelled = Cancelled::of(cancel);
         self.waits.promise(
             env,
-            move || {
-                // A piece at a time: the Playout (and so the Device) is held
-                // for one piece, so closing it ends the wait.
-                loop {
-                    let Some(playout) = lock(&slot).clone() else {
-                        return Ok(false);
-                    };
-                    if playout.wait_idle(piece_end()) {
-                        return Ok(true);
-                    }
-                    if cancelled.get() {
-                        return Ok(false);
-                    }
-                }
-            },
+            move || Ok(slot.wait_idle(&cancelled)),
             |_, idle| Ok(idle),
         )
     }
@@ -103,6 +137,6 @@ impl Playout {
     /// Stops playing and gives the microphone's writer back. Closing twice is fine.
     #[napi]
     pub fn close(&self) {
-        lock(&self.slot).take();
+        self.slot.close();
     }
 }

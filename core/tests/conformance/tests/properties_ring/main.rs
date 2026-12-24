@@ -3,7 +3,7 @@
 //! - Microphone: an app that writes as much as it likes (overrunning the Ring)
 //!   while the driver reads, in float or PCM16, and skips stale audio at
 //!   recording starts. Every frame the driver delivers must be the model's.
-//! - Speaker: the driver writes (float or PCM16) while an honest app reads.
+//! - Speaker: the driver writes (float, PCM16 or silence) while an honest app reads.
 //! - Hostile: the app rewrites the header's counters and capacity at random
 //!   between driver calls. The driver must stay inside the Ring's memory, keep its
 //!   own counters moving forward, and account for every frame.
@@ -59,6 +59,7 @@ fn mic_op() -> impl Strategy<Value = MicOp> {
 enum SpeakerOp {
     DriverWrite(usize),
     DriverWritePcm16(usize),
+    DriverWriteSilence(usize),
     AppRead(usize),
 }
 
@@ -66,6 +67,7 @@ fn speaker_op() -> impl Strategy<Value = SpeakerOp> {
     prop_oneof![
         2 => (0..700usize).prop_map(SpeakerOp::DriverWrite),
         1 => (0..700usize).prop_map(SpeakerOp::DriverWritePcm16),
+        1 => (0..700usize).prop_map(SpeakerOp::DriverWriteSilence),
         3 => (0..700usize).prop_map(SpeakerOp::AppRead),
     ]
 }
@@ -85,6 +87,7 @@ enum HostileOp {
     DriverReadPcm16(usize),
     DriverWrite(usize),
     DriverWritePcm16(usize),
+    DriverWriteSilence(usize),
     SkipStale(u32),
 }
 
@@ -111,6 +114,7 @@ fn hostile_op() -> impl Strategy<Value = HostileOp> {
         1 => (0..1100usize).prop_map(HostileOp::DriverReadPcm16),
         2 => (0..1100usize).prop_map(HostileOp::DriverWrite),
         1 => (0..1100usize).prop_map(HostileOp::DriverWritePcm16),
+        1 => (0..1100usize).prop_map(HostileOp::DriverWriteSilence),
         1 => (0..1100u32).prop_map(HostileOp::SkipStale),
     ]
 }

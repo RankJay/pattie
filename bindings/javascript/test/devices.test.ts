@@ -90,3 +90,32 @@ test('an error code is one of PattieErrorCode, and the native error is its cause
     assert.ok(caught.cause instanceof Error);
     assert.match(caught.cause.message, /^DUPLICATE_NAME: /);
 });
+
+test('an argument of the wrong type is a TypeError that names it', () => {
+    const backend = new FakeBackend();
+    const make = (name: unknown, options: object) => () =>
+        new Microphone(name as string, { ...options, [BACKEND]: backend });
+    const wrong: [() => unknown, RegExp][] = [
+        [make(undefined, {}), /^name must be a string, not undefined$/],
+        [make('Agent Mic', { rate: '48000' }), /^rate must be a number, not string$/],
+        [
+            make('Agent Mic', { channels: null, strict: 1 }),
+            /^strict must be a boolean, not number$/,
+        ],
+        [make('Agent Mic', { format: 'pcm16' }), /^a format is \{ rate, encoding, channels \}/],
+        [make('Agent Mic', { format: { encoding: 'pcm16' } }), /^format\.rate must be a number/],
+        [make('Agent Mic', { format: { rate: 24_000 } }), /^encoding must be 'f32', 'pcm16' or/],
+    ];
+    for (const [call, message] of wrong) assert.throws(call, { name: 'TypeError', message });
+});
+
+test("a rate or a channel count that isn't a whole number is UNSUPPORTED_FORMAT, not cut to fit", () => {
+    const backend = new FakeBackend();
+    const formats = [{ rate: 48_000.7 }, { rate: 2 ** 32 + 48_000 }, { channels: 65_537 }];
+    for (const options of formats) {
+        assert.throws(
+            () => new Microphone('Agent Mic', { ...options, [BACKEND]: backend }),
+            (error: unknown) => error instanceof PattieError && error.code === 'UNSUPPORTED_FORMAT',
+        );
+    }
+});

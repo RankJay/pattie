@@ -2,6 +2,19 @@
 
 use super::*;
 
+impl Device {
+    /// `UnsupportedFormat` unless a Device can run at this rate with this many
+    /// channels. Hidden: the bindings' `stableId` asks before any Device exists.
+    #[doc(hidden)]
+    pub fn check_format(rate: u32, channels: u16) -> Result<(), Error> {
+        if RATES.contains(&rate) && (1..=8).contains(&channels) {
+            Ok(())
+        } else {
+            Err(Error::UnsupportedFormat)
+        }
+    }
+}
+
 impl DeviceBuilder {
     /// The name users see, for example in Zoom's microphone list.
     pub fn name(mut self, name: impl Into<String>) -> Self {
@@ -40,9 +53,7 @@ impl DeviceBuilder {
     /// Creates the Device. It lives until the returned value is dropped.
     pub fn create(self) -> Result<Device, Error> {
         let (rate, channels) = self.format;
-        if !RATES.contains(&rate) || !(1..=8).contains(&channels) {
-            return Err(Error::UnsupportedFormat);
-        }
+        Device::check_format(rate, channels)?;
         // Checked before allocating: the driver would reject it anyway (ADR 0007).
         let frames = self.buffer_frames;
         if !frames.is_power_of_two()
@@ -56,9 +67,11 @@ impl DeviceBuilder {
         };
         // The Backend's lead is set at 48 kHz; the same time at this Device's rate.
         let lead_frames = (u64::from(backend.lead_frames()) * u64::from(rate)).div_ceil(48_000);
-        let mut session = Owner::open(backend.as_ref())?;
+        // Before the session, so that a failed create, as `Inner`, closes the
+        // session while the Ring and the doorbell it was given still exist.
         let ring = RingMemory::with_format(self.buffer_frames, rate, channels)?;
         let doorbell = Doorbell::new()?;
+        let mut session = Owner::open(backend.as_ref())?;
         let id = session.create_device(self.kind.abi(), &self.name, &ring, doorbell.raw())?;
 
         Ok(Device {

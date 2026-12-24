@@ -2,13 +2,13 @@
 
 #![forbid(unsafe_code)] // pure logic: the compiler guarantees no unsafe here
 
+mod help;
+mod options;
 mod parse;
 #[cfg(test)]
 mod tests;
 
 pub use parse::parse;
-
-pub const USAGE: &str = "usage:\n  pattie-cli mic <name> [--tone <hz>] [--rate <hz>] [--channels <n>]\n  pattie-cli speaker <name> [--rate <hz>] [--channels <n>]\n  pattie-cli measure mic|speaker <name> [--seconds <n>] [--rate <hz>] [--channels <n>]\n  pattie-cli measure drift <name> [--seconds <n>] [--ppm <p>] [--uncorrected]\n  pattie-cli measure cable <render endpoint> <capture endpoint> [--seconds <n>]\n  pattie-cli install <package folder or pattie.inf>\n  pattie-cli uninstall";
 
 /// The rate and channels a Device runs at (ADR 0023): 48 kHz mono by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +28,10 @@ impl Default for DeviceFormat {
 
 #[derive(Debug, PartialEq)]
 pub enum Command<'a> {
+    /// The help or the version: text to print, nothing to run.
+    Show {
+        text: String,
+    },
     Mic {
         name: &'a str,
         hz: f32,

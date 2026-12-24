@@ -5,6 +5,7 @@ import contextlib
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Self
 
 import pattie
@@ -15,6 +16,7 @@ _DEVICE = pattie.AudioFormat(48_000, "f32")
 _CHUNK_SECONDS = 0.1  # per send_audio chunk, as Pydantic AI suggests
 _READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
 _SILENCE_AFTER = 0.05  # longer than a system packet; see _read
+_WRITE_SECONDS = 0.05  # how long one wait for the listeners lasts
 
 
 class PattieRealtimeAudio:
@@ -38,15 +40,22 @@ class PattieRealtimeAudio:
         _backend: object = None,
     ) -> None:
         self.microphone = pattie.Microphone(mic_name, _backend=_backend)
-        self.speaker = pattie.Speaker(speaker_name, _backend=_backend)
+        try:
+            self.speaker = pattie.Speaker(speaker_name, _backend=_backend)
+        except Exception:
+            self.microphone.close()  # both or neither: a retry finds the name free
+            raise
 
     async def run(self, session: RealtimeSession) -> None:
-        """Both directions, until the session ends or this is cancelled."""
+        """Both directions, until the session ends, the Devices close or this is cancelled."""
         stop = threading.Event()
         try:
             async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(self._play(session))
-                tasks.create_task(session.send_audio(self._listen(session, stop)))
+                playing = tasks.create_task(self._play(session))
+                listening = tasks.create_task(session.send_audio(self._listen(session, stop)))
+                # With the Devices closed there's nothing to wait for: the voice would
+                # wait for the model's next words. Else it plays its last ones out.
+                listening.add_done_callback(lambda _: self.speaker.closed and playing.cancel())
         finally:
             stop.set()
 
@@ -55,10 +64,10 @@ class PattieRealtimeAudio:
     ) -> AsyncIterator[bytes]:
         """What Agent Speaker hears, at the session's input rate, in _CHUNK_SECONDS chunks."""
         loop = asyncio.get_running_loop()
-        chunks: asyncio.Queue[bytes] = asyncio.Queue()
+        chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
         model = pattie.AudioFormat(session.audio_input_sample_rate, "pcm16")
 
-        def hand_over(chunk: bytes) -> None:  # on the reading thread
+        def hand_over(chunk: bytes | None) -> None:  # on the reading thread
             with contextlib.suppress(RuntimeError):  # the loop closed
                 loop.call_soon_threadsafe(chunks.put_nowait, chunk)
 
@@ -70,8 +79,8 @@ class PattieRealtimeAudio:
         )
         reading.start()
         try:
-            while True:
-                yield await chunks.get()
+            while (chunk := await chunks.get()) is not None:
+                yield chunk
         finally:
             stop.set()
 
@@ -79,7 +88,7 @@ class PattieRealtimeAudio:
         self,
         converter: pattie.Converter,
         model: pattie.AudioFormat,
-        hand_over: Callable[[bytes], None],
+        hand_over: Callable[[bytes | None], None],
         stop: threading.Event,
     ) -> None:
         """On its own thread: what the Speaker plays, converted, or silence paced by the
@@ -95,6 +104,7 @@ class PattieRealtimeAudio:
             try:
                 played = self.speaker.read(timeout=_READ_SECONDS)
             except ValueError:  # closed meanwhile
+                hand_over(None)
                 return
             now = time.monotonic()
             if played:
@@ -114,8 +124,29 @@ class PattieRealtimeAudio:
         handle_barge_in counts."""
         model = pattie.AudioFormat(session.audio_output_sample_rate, "pcm16")
         converter = pattie.Converter(model, _DEVICE)
-        async for chunk in session.stream_audio():
-            await asyncio.to_thread(self.microphone.write, converter.convert(chunk))
+        loop = asyncio.get_running_loop()
+        stop = threading.Event()
+        # A thread of its own: the app's default pool may be busy, and the voice would wait.
+        writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pattie-mic")
+        try:
+            async for chunk in session.stream_audio():
+                await loop.run_in_executor(writer, self._write, converter.convert(chunk), stop)
+        finally:
+            stop.set()  # cancelled inside a chunk: the rest isn't said
+            writer.shutdown(wait=False)
+
+    def _write(self, audio: bytes, stop: threading.Event) -> None:
+        """On the writer thread: `audio`, at the pace the listeners take it."""
+        frame_bytes = _DEVICE.frame_bytes
+        written = 0
+        while written < len(audio) and not stop.is_set():
+            try:
+                frames = self.microphone.write(audio[written:], timeout=_WRITE_SECONDS)
+            except ValueError:
+                if self.microphone.closed:  # meanwhile
+                    return
+                raise
+            written += frames * frame_bytes
 
     async def __aenter__(self) -> Self:
         return self

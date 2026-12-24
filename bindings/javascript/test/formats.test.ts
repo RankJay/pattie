@@ -15,6 +15,38 @@ test('stableId matches the ID Windows and PipeWire give the Device', () => {
     );
 });
 
+test("stableId throws for a rate or channel count a Device can't have, as the Microphone does", () => {
+    const backend = new FakeBackend();
+    const wrong = [
+        { rate: 48_000.7 },
+        { rate: -1 },
+        { rate: 12_345 },
+        { rate: 24_000 }, // a model's rate: `format` takes it, the Device doesn't
+        { channels: 0 },
+        { channels: 1.9 },
+        { channels: 9 },
+        { channels: 65_537 },
+    ];
+    for (const options of wrong) {
+        for (const refused of [
+            () => stableId('microphone', 'Agent Mic', options),
+            () => new Microphone('Agent Mic', { ...options, [BACKEND]: backend }),
+        ]) {
+            assert.throws(
+                refused,
+                (error: unknown) =>
+                    error instanceof PattieError && error.code === 'UNSUPPORTED_FORMAT',
+                JSON.stringify(options),
+            );
+        }
+    }
+    assert.throws(
+        // @ts-expect-error: not a number
+        () => stableId('microphone', 'Agent Mic', { rate: '48000' }),
+        TypeError,
+    );
+});
+
 test("DEVICE_FORMAT is the Device's own: 48 kHz mono float, frozen", () => {
     assert.deepEqual(DEVICE_FORMAT, { rate: 48_000, encoding: 'f32', channels: 1 });
     assert.ok(Object.isFrozen(DEVICE_FORMAT));

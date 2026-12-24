@@ -26,7 +26,8 @@ fn the_output_is_the_same_however_the_requests_are_split() {
             resampler.set_ppm(ppm);
             out.extend(resampler.pull(&mut input, piece.min(until - out.len())));
         }
-        out.iter().map(|s| s.to_bits()).collect::<Vec<_>>()
+        let bits: Vec<_> = out.iter().map(|s| s.to_bits()).collect();
+        (bits, input.len())
     };
 
     assert_eq!(run(&[15_000]), run(&[1, 7, 480, 13, 2_049]));
@@ -83,6 +84,21 @@ fn each_channel_of_a_stereo_stream_is_resampled_exactly_as_it_would_be_alone() {
 }
 
 #[test]
+fn a_pull_takes_only_the_frames_its_outputs_need() {
+    let mut resampler = AdaptiveResampler::new(2);
+    let mut input: VecDeque<f32> = vec![0.5; 2 * 1_000].into();
+
+    resampler.pull(&mut input, 0);
+    assert_eq!(input.len(), 2 * 1_000);
+    // The first output needs 17 frames after the 15 of silence, each later one
+    // one more: what stays is the latency the drift controller sees.
+    resampler.pull(&mut input, 100);
+    assert_eq!(input.len(), 2 * (1_000 - 116));
+    resampler.pull(&mut input, 100);
+    assert_eq!(input.len(), 2 * (1_000 - 216));
+}
+
+#[test]
 fn a_frame_still_missing_samples_stays_queued() {
     let mut resampler = AdaptiveResampler::new(2);
     // 17 frames make the first output (after 15 frames of silence), and
@@ -93,4 +109,35 @@ fn a_frame_still_missing_samples_stays_queued() {
 
     assert_eq!(first.len(), 2, "one whole frame");
     assert_eq!(input, [34.0], "the half frame waits for its other sample");
+}
+
+#[test]
+fn every_channel_count_gives_each_channel_what_it_would_get_alone() {
+    // 1, 2, 4, 6 and 8 channels have a kernel of their own; 3, 5 and 7 share one.
+    for channels in 1..=8 {
+        let source = |c: usize| (0..400).map(move |i| ((i * (37 + c)) % 101) as f32 / 101.0 - 0.5);
+        let run = |mut input: VecDeque<f32>, channels: usize| {
+            let mut resampler = AdaptiveResampler::new(channels);
+            resampler.set_ppm(-400.0);
+            resampler.pull(&mut input, 300)
+        };
+        let sources: Vec<Vec<f32>> = (0..channels).map(|c| source(c).collect()).collect();
+
+        let out = run(
+            (0..400)
+                .flat_map(|i| sources.iter().map(move |s| s[i]))
+                .collect(),
+            channels,
+        );
+
+        assert_eq!(out.len(), 300 * channels, "{channels} channels");
+        for c in 0..channels {
+            let mine: Vec<f32> = out.iter().skip(c).step_by(channels).copied().collect();
+            assert_eq!(
+                mine,
+                run(source(c).collect(), 1),
+                "channel {c} of {channels}"
+            );
+        }
+    }
 }

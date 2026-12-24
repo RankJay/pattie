@@ -78,12 +78,21 @@ async def test_barge_in_is_trimmed_at_what_the_meeting_heard(
     assert abs(truncate["audio_end_ms"] / 1000 - heard_s) < 0.2, (truncate, heard_s)
 
 
+async def until_heard(stub: RealtimeStub, loud_samples: int) -> None:
+    """Waits (10 s at most) for the sound to reach the server: on a busy machine a chunk
+    can take longer than any fixed pause."""
+    for _ in range(100):
+        if sum(1 for s in array.array("h", stub.input_audio) if s > 15_000) >= loud_samples:
+            return
+        await asyncio.sleep(0.1)
+
+
 def quiet_model(_stub: RealtimeStub, _ws: ServerConnection) -> None:
     """A model that only listens."""
 
 
 async def listen(backend: _testing.FakeBackend, input_rate: int | None) -> tuple[bytes, float]:
-    """Runs a session for 1.2 s while another app plays 0.5 s of sound to Agent Speaker;
+    """Runs a session for 1.2 s or so while another app plays 0.5 s to Agent Speaker;
     returns what reached the server, and how long the session ran."""
     stub = RealtimeStub(quiet_model)
     audio = PattieRealtimeAudio(_backend=backend)
@@ -97,6 +106,7 @@ async def listen(backend: _testing.FakeBackend, input_rate: int | None) -> tuple
             app = SystemPlay(backend, audio.speaker.id, 0.5, seconds=0.5, delay=0.3)
             await asyncio.sleep(1.2)
             app.join()
+            await until_heard(stub, round(0.47 * (input_rate or MODEL_RATE)))
             running.cancel()
             ran = time.monotonic() - began
         return stub.input_audio, ran

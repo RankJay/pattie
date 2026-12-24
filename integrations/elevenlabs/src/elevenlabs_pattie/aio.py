@@ -4,6 +4,7 @@ Devices."""
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Self
 
 import pattie
@@ -29,6 +30,7 @@ class AsyncPattieAudioInterface(AsyncAudioInterface):
     ) -> None:
         self._core = _Core(mic_name, speaker_name, agent_output_format, input_chunk_ms, _backend)
         self._sender: asyncio.Task[None] | None = None
+        self._stopped = asyncio.Event()  # one per start()
 
     @classmethod
     async def for_agent(cls, client: AsyncElevenLabs, agent_id: str, **kwargs: Any) -> Self:
@@ -59,22 +61,34 @@ class AsyncPattieAudioInterface(AsyncAudioInterface):
             with contextlib.suppress(RuntimeError):  # the loop closed
                 loop.call_soon_threadsafe(chunks.put_nowait, chunk)
 
+        stopped = self._stopped = asyncio.Event()
+
         async def send() -> None:
-            while True:
+            # Until stop(), which the SDK also calls from inside input_callback, when a
+            # send finds the connection gone: this task then ends by itself.
+            while not stopped.is_set():
                 await input_callback(await chunks.get())
 
-        self._sender = asyncio.create_task(send(), name="pattie-speaker")
         self._core.start(hand_over)
+        self._sender = asyncio.create_task(send(), name="pattie-speaker")
 
     async def stop(self) -> None:
         # The sender goes first: no input_callback once stop() is called.
-        if self._sender is not None:
-            self._sender.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._sender
-            self._sender = None
-        # Waits up to one chunk for the reading thread; off the loop.
-        await asyncio.to_thread(self._core.stop)
+        self._stopped.set()
+        sender, self._sender = self._sender, None
+        try:
+            if sender is not None and sender is not asyncio.current_task():
+                sender.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await sender  # raises what input_callback raised, if it did
+        finally:
+            # Waits up to a read for the reading thread, so off the loop; on a thread of
+            # its own, as the app's default pool may be busy, and stopping would wait.
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pattie-close")
+            try:
+                await asyncio.get_running_loop().run_in_executor(pool, self._core.stop)
+            finally:
+                pool.shutdown(wait=False)
 
     async def output(self, audio: bytes) -> None:
         self._core.output(audio)

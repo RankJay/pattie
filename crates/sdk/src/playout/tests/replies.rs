@@ -124,3 +124,20 @@ fn a_reply_that_starts_partway_through_a_pass_is_heard_from_where_it_starts() {
         }
     );
 }
+
+#[test]
+fn a_reply_that_never_pauses_keeps_one_piece_however_long_it_plays() {
+    let (backend, mic, playout, lead) = setup();
+    let pieces = || playout.shared.lock().replies[0].pieces.len();
+    playout.push(&[0.5; 48_000]);
+    playout.shared.pump();
+    play(&backend, &mic, &playout, 24_000); // 50 passes, no silence between
+    let playing = pieces();
+
+    play(&backend, &mic, &playout, 24_000 + 480); // to the end, then silence
+    let cut_short = playout.interrupt();
+
+    assert_eq!(playing, 1);
+    assert_eq!(cut_short.heard_frames, 48_000);
+    assert!(lead > 480, "more than one pass fed it");
+}

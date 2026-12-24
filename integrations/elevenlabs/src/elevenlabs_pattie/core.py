@@ -15,6 +15,9 @@ _log = logging.getLogger("pattie.elevenlabs")
 AGENT_INPUT = pattie.AudioFormat(16_000, "pcm16")
 DEFAULT_CHUNK_MS = 100
 
+_READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
+_SILENCE_AFTER = 0.05  # longer than a system packet; see _Core._read_speaker
+
 
 def parse_output_format(name: str) -> pattie.AudioFormat:
     """An agent's output format, in the words of its ElevenLabs settings."""
@@ -67,16 +70,20 @@ class _Core:
         self.speaker: pattie.Speaker
         self._open()
         self._reading: threading.Thread | None = None
-        self._stop_reading = threading.Event()
+        self._stop_reading = threading.Event()  # one per start()
         self._playout: pattie.Playout | None = None
         self.last_interruption: pattie.Interrupted | None = None
 
     def _open(self) -> None:
         self.microphone = pattie.Microphone(self._mic_name, _backend=self._backend)
-        # read() hands back what ElevenLabs takes: 16-bit mono at 16 kHz.
-        self.speaker = pattie.Speaker(
-            self._speaker_name, format=AGENT_INPUT, _backend=self._backend
-        )
+        try:
+            # read() hands back what ElevenLabs takes: 16-bit mono at 16 kHz.
+            self.speaker = pattie.Speaker(
+                self._speaker_name, format=AGENT_INPUT, _backend=self._backend
+            )
+        except Exception:
+            self.microphone.close()  # both or neither: a retry finds the name free
+            raise
 
     def start(self, hand_over: Callable[[bytes], None]) -> None:
         """Opens the agent's voice and starts reading the Speaker, handing each
@@ -86,19 +93,24 @@ class _Core:
             self.speaker.close()
             self._open()
         self._playout = self.microphone.playout(self._agent_output)
-        self._stop_reading.clear()
+        self._stop_reading = threading.Event()
         self._reading = threading.Thread(
-            target=self._read_speaker, args=(hand_over,), name="pattie-speaker", daemon=True
+            target=self._read_speaker,
+            args=(self.speaker, hand_over, self._stop_reading),
+            name="pattie-speaker",
+            daemon=True,
         )
         self._reading.start()
 
     def stop(self) -> None:
         """Ends the reading first, so `hand_over` is never called once this has
-        returned; then the voice and the Devices."""
+        returned; then the voice and the Devices. The SDK also calls this from inside
+        `hand_over`, when a send finds the connection gone: on the reading thread, which
+        can't wait for itself but stops as soon as this returns to it."""
         self._stop_reading.set()
-        if self._reading is not None:
-            self._reading.join()
-            self._reading = None
+        reading, self._reading = self._reading, None
+        if reading is not None and reading is not threading.current_thread():
+            reading.join()
         if self._playout is not None:
             self._playout.close()
             self._playout = None
@@ -118,28 +130,41 @@ class _Core:
         self.last_interruption = cut
         _log.info("interrupted: %d ms of the reply was heard", cut.heard_ms)
 
-    def _read_speaker(self, hand_over: Callable[[bytes], None]) -> None:
+    def _read_speaker(
+        self,
+        speaker: pattie.Speaker,
+        hand_over: Callable[[bytes], None],
+        stop: threading.Event,
+    ) -> None:
         """On its own thread until stop(): hands over what the Speaker plays, in
         chunks of input_chunk_ms, or silence while nothing plays, as a real
         microphone keeps sending (ElevenLabs needs the quiet after a turn to
         know it ended). A wait ends as soon as the Speaker has audio; silence is
         paced by the clock, not by how long a wait took, since Windows rounds
-        short waits up to its timer tick."""
+        short waits up to its timer tick.
+
+        Quiet counts as silence only after _SILENCE_AFTER, whatever the chunk: the
+        system plays in packets (about 21 ms on PipeWire), and silence between them
+        would cut holes in the sound. Once it counts, it starts where the audio
+        stopped, so the agent hears a turn end as soon as it did."""
         seconds = self._input_chunk_ms / 1000
         chunk_bytes = round(AGENT_INPUT.rate * seconds) * AGENT_INPUT.frame_bytes
         pending = b""
-        silence_due = time.monotonic() + seconds  # when quiet first counts
-        while not self._stop_reading.is_set():
-            played = self.speaker.read(timeout=seconds)
+        last_audio = time.monotonic()
+        silence_from = last_audio  # where silence starts, once it counts
+        while not stop.is_set():
+            try:
+                played = speaker.read(timeout=_READ_SECONDS)
+            except ValueError:  # closed meanwhile
+                return
             now = time.monotonic()
             if played:
                 pending += played
-                silence_due = now + seconds
-            else:
-                # Silence also fills out a chunk the audio ended partway through.
-                while silence_due <= now:
-                    pending += bytes(chunk_bytes - len(pending) % chunk_bytes)
-                    silence_due += seconds
-            while len(pending) >= chunk_bytes:
+                last_audio = silence_from = now
+            elif now - last_audio >= _SILENCE_AFTER:
+                frames = round((now - silence_from) * AGENT_INPUT.rate)
+                pending += bytes(frames * AGENT_INPUT.frame_bytes)
+                silence_from += frames / AGENT_INPUT.rate
+            while len(pending) >= chunk_bytes and not stop.is_set():
                 chunk, pending = pending[:chunk_bytes], pending[chunk_bytes:]
                 hand_over(chunk)

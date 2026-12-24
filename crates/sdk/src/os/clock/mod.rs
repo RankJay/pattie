@@ -14,7 +14,7 @@ pub(crate) fn os_now_ns() -> u64 {
 /// `Instant` can't be built from a raw reading, so this goes by the distance
 /// from now: off by the moment between the two reads, about a microsecond.
 pub(crate) fn to_instant(ns: u64) -> Instant {
-    let (now_ns, now) = (os_now_ns(), Instant::now());
+    let (now_ns, now) = now_in_both();
     if ns >= now_ns {
         now + Duration::from_nanos(ns - now_ns)
     } else {
@@ -22,6 +22,22 @@ pub(crate) fn to_instant(ns: u64) -> Instant {
         now.checked_sub(Duration::from_nanos(now_ns - ns))
             .unwrap_or(now)
     }
+}
+
+/// Now by both clocks. A thread the OS pauses between the two reads would be off
+/// by the whole pause (17 ms seen in 78 million calls, 66 ms on a busy PC), so
+/// reads more than 20 us apart are taken again, a few times at most.
+fn now_in_both() -> (u64, Instant) {
+    let mut before = Instant::now();
+    let mut pair = (os_now_ns(), Instant::now());
+    for _ in 0..3 {
+        if pair.1 - before < Duration::from_micros(20) {
+            break;
+        }
+        before = Instant::now();
+        pair = (os_now_ns(), Instant::now());
+    }
+    pair
 }
 
 /// Performance-counter `ticks` at `hz` in nanoseconds, rounded down exactly as

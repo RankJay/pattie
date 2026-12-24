@@ -28,6 +28,8 @@ exclude_globs = [
     # its own analyzer, not shipped code. A mutant there bends the checker, and
     # 31 of them read as missed (nightly, 2026-11-21 on).
     "crates/sdk/src/e2e/**",
+    # The benchmarks (`#[cfg(test)] mod perf`): run by hand, ignored by default.
+    "crates/sdk/src/perf/**",
     "crates/install/src/**/tests.rs",
     "crates/cli/src/**/tests.rs",
     "crates/cli/src/**/tests/**",
@@ -73,32 +75,44 @@ exclude_re = [
     # Equivalent: the IOCTL code's three bit fields don't overlap, so | and ^ agree.
     "replace \\| with \\^ in ioctl",
     # Equivalent: with one channel in (or out) the downmix (or upmix) leaves the
-    # samples as they are, so taking that path at 1 changes nothing. (`samples`
-    # since the converter's refactor; `convert` before.)
-    "replace > with >= in Converter::(convert|samples)",
+    # samples as they are, so taking that path at 1 changes nothing.
+    "replace > with >= in Converter::mix_and_resample",
     # The 10-minute queue cap's `* channels`: with mono, * 1 and / 1 (or + 1)
     # agree, and seeing it with stereo takes 10 minutes of samples (~200 MB) in a
-    # test. Pinned to its line and column; if the line moves these come back as
-    # missed, so update it then. (It moved into `Playout::limit` in 2026-11.)
-    "queue\\.rs:70:64: replace \\* with [+/] in Playout::limit",
+    # test. Pinned to its column: the function's other `*` is caught.
+    "queue\\.rs:\\d+:64: replace \\* with [+/] in Playout::limit",
     # Equivalent: the series stops once a term falls below 1e-12 of the sum; the
     # two differ only on a term exactly equal to it, which the floats don't give.
     "replace > with >= in bessel_i0",
-    # Equivalent output: its `/` and `*` only size `output.reserve()`.
-    "replace [/*] with [-+%*/] in Converter::convert",
+    # Equivalent output: these only size a `reserve()`, all of `samples_for` and one
+    # line of `process_into` (pinned to its columns).
+    "Converter::samples_for",
+    "convert/mod\\.rs:\\d+:59: replace \\* with [+/] in Resampler::process_into",
+    "convert/mod\\.rs:\\d+:69: replace / with % in Resampler::process_into",
+    "convert/mod\\.rs:\\d+:81: replace \\+ with \\* in Resampler::process_into",
+    # Equivalent: a pull takes in only the frames its outputs need, so there is never
+    # one more to make.
+    "resampler/mod\\.rs:\\d+:25: replace < with <= in AdaptiveResampler::pull_into",
+    # Equivalent output: each row is scaled to unit gain afterwards, so a constant
+    # factor in the window falls out again.
+    "resampler/table\\.rs:\\d+:91: replace / with \\* in table",
+    # Seen only when the OS pauses a thread between two clock reads: millions of calls.
+    "replace < with (==|>|<=) in now_in_both",
+    # Equivalent: whether passes exactly 1 s apart still count as one recording; the
+    # limit itself is only a round number.
+    "replace < with <= in Shared::pump",
     # Debug output: cosmetic, no behaviour.
     "<impl (std::)?fmt::Debug for ",
-    # Equivalent: NaN becomes 0 either way (Rust's float-to-int cast saturates
-    # NaN to 0), and a subnormal rounds to 0 anyway.
-    "replace \\|\\| with && in pcm16",
+    # Equivalent: they differ only at a scaled value of exactly 0, and -0 is 0.
+    "replace < with <= in pcm16",
+    # Equivalent: the channel counts with a kernel of their own (1, 2, 4, 6 and 8)
+    # give the same bits through the loop the others share, only slower; the test
+    # `every_channel_count_gives_each_channel_what_it_would_get_alone` holds both to it.
+    "delete match arm [12468] in AdaptiveResampler::pull_into",
     # Equivalent: the bias keeps bit 7 set, so the segment loop always stops by 0.
     "replace > with >= in mu_law_encode",
     # Equivalent: sign, segment and mantissa bits don't overlap, so | and ^ agree.
     "replace \\| with \\^ in mu_law_encode",
-    # Equivalent: keeping more history than taps - 1 changes nothing, since
-    # `base` follows the history's length. Pinned to its line and column (as
-    # the queue cap above); the next line's mutant there is caught.
-    "convert/mod\\.rs:131:31: replace - with [+/] in Resampler::process",
     # Equivalent output: an unreduced ratio only makes the filter table bigger.
     "replace gcd -> u32 with 1",
     # Equivalent: pushing nothing starts an empty reply, which ends at the next check.

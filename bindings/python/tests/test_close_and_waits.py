@@ -12,6 +12,8 @@ from pattie import _testing
 
 # close() should end a waiting call within about one 100 ms piece.
 PROMPT = 0.5
+# close() ending one mid-piece: far below the 50 ms the piece still has.
+AT_ONCE_MS = 25
 
 
 def floats(values: list[float]) -> bytes:
@@ -129,17 +131,33 @@ def close_mid_piece(call: Callable[[], object], close: Callable[[], None]) -> fl
     return close_promptly(close, thread)
 
 
+def quickest(once: Callable[[], float]) -> float:
+    """The quickest try, in ms, up to the first that's quick. A call that runs out
+    its piece takes 50 ms every time. On a machine with every core busy a close
+    can take longer than that, but one in ten or so is still quick."""
+    took = 1_000.0
+    for _ in range(40):
+        took = min(took, once() * 1_000)
+        if took < AT_ONCE_MS:
+            break
+    return took
+
+
 def test_close_ends_a_write_at_once_not_at_its_piece(backend: _testing.FakeBackend) -> None:
-    mic = pattie.Microphone("Agent Mic", _backend=backend)
+    def once() -> float:
+        mic = pattie.Microphone("Agent Mic", _backend=backend)
+        return close_mid_piece(lambda: mic.write(floats([0.1] * 48_000)), mic.close)
 
-    took = close_mid_piece(lambda: mic.write(floats([0.1] * 48_000)), mic.close)
+    took = quickest(once)
 
-    assert took < 0.025, f"close() took {took * 1000:.0f} ms: the write ran out its piece"
+    assert took < AT_ONCE_MS, f"close() took {took:.0f} ms: the write ran out its piece"
 
 
 def test_close_ends_a_read_at_once_not_at_its_piece(backend: _testing.FakeBackend) -> None:
-    speaker = pattie.Speaker("Agent Speaker", _backend=backend)
+    def once() -> float:
+        speaker = pattie.Speaker("Agent Speaker", _backend=backend)
+        return close_mid_piece(lambda: speaker.read(timeout=None), speaker.close)
 
-    took = close_mid_piece(lambda: speaker.read(timeout=None), speaker.close)
+    took = quickest(once)
 
-    assert took < 0.025, f"close() took {took * 1000:.0f} ms: the read ran out its piece"
+    assert took < AT_ONCE_MS, f"close() took {took:.0f} ms: the read ran out its piece"

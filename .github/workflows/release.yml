@@ -1,7 +1,7 @@
 # On a version tag (v<a.b.c.d>, the driver's DriverVer): build the driver package,
 # the attestation cab, pattie-cli for Windows and Linux, and the Python wheels,
 # and attach them to a draft GitHub Release. Nothing goes to PyPI from here. Nothing is signed here: the cab still goes through EV
-# signing and Partner Center by hand (.ai/ops/vm-steps.md, section H).
+# signing and Partner Center by hand.
 name: Release
 
 on:
@@ -72,6 +72,9 @@ jobs:
           - os: linux
             runner: ubuntu-24.04
             binary: pattie-cli
+    # The C runtime goes inside the .exe: a fresh Windows may lack VCRUNTIME140.dll (as in make-msi.ps1).
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,6 +157,10 @@ jobs:
             runner: ubuntu-24.04-arm # built natively: no cross compiler for the C core
             target: aarch64-unknown-linux-gnu
             container: quay.io/pypa/manylinux_2_28_aarch64
+    # The C runtime goes inside the Windows binary: a fresh Windows may lack VCRUNTIME140.dll,
+    # and node.exe doesn't bring it (Python does, so the wheels go without).
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     defaults:
@@ -246,9 +253,9 @@ jobs:
 
             - `pattie-driver-*-x64-unsigned.zip`: the driver package (inf, sys, pdb), unsigned.
             - `pattie-*.cab`: the attestation cab. Sign it with the EV certificate, submit it
-              in Partner Center, then run the gate (.ai/ops/vm-steps.md, section H).
+              in Partner Center, then run the gate: a clean Windows 11 with Secure Boot on.
             - `windows-pattie-cli.exe`, `linux-pattie-cli`: the test tool.
             - `pattie-*.whl`: the Python package (CPython 3.14+), for
-              Windows x64 and Linux x64/arm64. Not on PyPI yet.
+              Windows x64 and Linux x64/arm64. publish.yml puts the same wheels on PyPI.
             - `pattie-pattie-*.tgz`: the Node.js package `@pattie/pattie` (Node 22+, Electron),
               with its binaries for Windows x64 and Linux x64/arm64.

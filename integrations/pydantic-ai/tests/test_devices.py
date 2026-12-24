@@ -23,6 +23,19 @@ async def test_it_makes_agent_mic_and_agent_speaker(backend: _testing.FakeBacken
     pattie.Microphone("Agent Mic", _backend=backend).close()  # the name is free again
 
 
+async def test_if_the_speakers_name_is_taken_the_microphones_stays_free(
+    backend: _testing.FakeBackend,
+) -> None:
+    taken = pattie.Speaker("Agent Speaker", _backend=backend)
+    # The error (kept here, as in an except block) holds on to the half-made object: its
+    # microphone used to stay open, so a retry under another speaker name failed too.
+    with pytest.raises(pattie.DuplicateName) as _refused:
+        PattieRealtimeAudio(_backend=backend)
+    async with PattieRealtimeAudio(speaker_name="Agent Speaker 2", _backend=backend) as audio:
+        assert not audio.microphone.closed
+    taken.close()
+
+
 async def test_as_a_context_manager_it_closes_on_exit_and_takes_other_names(
     backend: _testing.FakeBackend,
 ) -> None:

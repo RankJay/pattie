@@ -121,6 +121,35 @@ fn speaker_audio_wraps_cleanly_past_the_end_of_the_buffer() {
 }
 
 #[test]
+fn silence_from_the_driver_replaces_old_audio_across_the_end_of_the_buffer() {
+    let mut ring = Ring::new(256);
+    ring.system_write(&[1.0; 256]);
+    ring.app_read(256);
+    ring.system_write(&[1.0; 200]);
+    ring.app_read(194); // 6 frames are left, and old audio is all around them
+
+    ring.system_write_silence(100); // 56 frames up to the end, 44 from the start
+    ring.system_write(&[2.0; 1]);
+
+    let expected = [vec![1.0; 6], vec![0.0; 100], vec![2.0]].concat();
+    assert_eq!(ring.app_read(107), expected);
+}
+
+#[test]
+fn silence_into_a_nearly_full_ring_keeps_what_fits_and_counts_the_rest_as_overflow() {
+    let mut ring = Ring::new(256);
+    ring.system_write(&[1.0; 250]);
+
+    ring.system_write_silence(10);
+
+    let expected = [vec![1.0; 250], vec![0.0; 6]].concat();
+    assert_eq!(
+        (ring.app_read(300), ring.header().overflow_frames),
+        (expected, 4)
+    );
+}
+
+#[test]
 fn the_losses_are_the_drivers_gap_and_overflow_totals() {
     let mut microphone = Ring::new(256);
     microphone.app_write(&[0.5; 100]);

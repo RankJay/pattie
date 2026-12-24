@@ -1,6 +1,8 @@
 """When the bot's Devices exist, which ones, and what goes wrong out loud."""
 
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pattie
@@ -129,3 +131,37 @@ def test_a_name_already_in_use_raises_patties_own_error(backend: _testing.FakeBa
         both(backend)
     assert first.microphone is not None
     assert not first.microphone.closed
+
+
+def test_if_the_speakers_name_is_taken_the_microphones_stays_free(
+    backend: _testing.FakeBackend,
+) -> None:
+    taken = pattie.Speaker("Taken", _backend=backend)
+    # The error (kept here, as in an except block) holds on to the half-made transport:
+    # its microphone used to stay open, so a retry under another name failed too.
+    with pytest.raises(pattie.DuplicateName) as _refused:
+        both(backend, speaker_name="Taken")
+    assert both(backend, speaker_name="Free").microphone is not None
+    taken.close()
+
+
+async def test_a_busy_thread_pool_doesnt_keep_the_run_from_ending(
+    backend: _testing.FakeBackend,
+) -> None:
+    """The app's own blocking work fills its default thread pool; the Devices still close."""
+    transport = both(backend)
+    loop = asyncio.get_running_loop()
+    pool = ThreadPoolExecutor(max_workers=2)
+    loop.set_default_executor(pool)
+    release = threading.Event()
+    blockers = [loop.run_in_executor(None, release.wait) for _ in range(4)]
+    running = asyncio.ensure_future(run_briefly(transport))
+    # Not wait_for(): that would wait for the run to end, too.
+    ended, _ = await asyncio.wait({running}, timeout=10)
+    release.set()
+    await asyncio.gather(running, *blockers)
+    pool.shutdown()
+
+    assert ended, "the run waited for the app's own work"
+    assert transport.microphone is not None
+    assert transport.microphone.closed

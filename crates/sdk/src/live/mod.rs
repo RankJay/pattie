@@ -31,6 +31,11 @@ const TARGET_PER_SECOND: u32 = 25;
 /// at 1 ms a second, so a 0.3 s stall would have cost minutes of latency.
 const STEP_PER_SECOND: u32 = 10;
 
+/// Passes this far apart (1 s): nothing recorded in between, so nothing drifted.
+/// Counted as drift, one frame off the target over a long hold took minutes and
+/// up to 12 ms of the queue to correct.
+const PAUSE_NS: u64 = 1_000_000_000;
+
 /// What a live source writes. See [`crate::Device::live_writer`].
 pub struct LiveWriter {
     shared: Arc<Shared>,
@@ -121,6 +126,7 @@ impl Shared {
         {
             if let Some((_, last_ns)) = state.last_pass
                 && state.playing
+                && ns.saturating_sub(last_ns) < PAUSE_NS
             {
                 let dt = ns.saturating_sub(last_ns) as f64 / 1e9;
                 state.ppm = match state.held {

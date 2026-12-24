@@ -1,5 +1,6 @@
 // Microphone: a virtual microphone other apps record from.
 
+import { checkType, MAX_CHANNELS, whole } from './arguments.js';
 import { type AudioData, audioBytes } from './bytes.js';
 import { type AudioFormat, DEVICE_FORMAT, nativeFormat } from './format.js';
 import {
@@ -23,6 +24,13 @@ function warned(written: Native.Written): number {
     }
     return written.frames;
 }
+
+/**
+ * The Microphone each Playout and LiveWriter came from: kept as long as they
+ * are, or it would be garbage collected, closing them with it, once the app
+ * holds nothing else.
+ */
+const owners = new WeakMap<Playout | LiveWriter, Microphone>();
 
 /** How a Microphone is made. */
 export interface MicrophoneOptions {
@@ -66,12 +74,16 @@ export class Microphone implements Disposable, AsyncDisposable {
      * `AUDIO_SERVER_UNAVAILABLE` (Linux); `DUPLICATE_NAME` if a microphone has
      * the name; `TOO_MANY_DEVICES`; `BAD_NAME`; `UNSUPPORTED_FORMAT` for a rate
      * or channel count it can't run at.
-     * @throws `TypeError` for a `format` with an unknown encoding.
+     * @throws `TypeError` for an argument of the wrong type, or an unknown encoding.
      */
     constructor(name: string, options: MicrophoneOptions = {}) {
         const backend = backendOf(options[BACKEND]);
         const rate = options.rate ?? DEVICE_FORMAT.rate;
         const channels = options.channels ?? DEVICE_FORMAT.channels;
+        const strict = options.strict ?? false;
+        checkType('name', name, 'string');
+        const device = [whole('rate', rate), whole('channels', channels, MAX_CHANNELS)] as const;
+        checkType('strict', strict, 'boolean');
         this.#rate = rate;
         this.#channels = channels;
         this.#format = Object.freeze({
@@ -82,10 +94,9 @@ export class Microphone implements Disposable, AsyncDisposable {
             () =>
                 new native.Microphone(
                     name,
-                    rate,
-                    channels,
+                    ...device,
                     nativeFormat(options.format),
-                    options.strict ?? false,
+                    strict,
                     backend,
                 ),
         );
@@ -169,7 +180,9 @@ export class Microphone implements Disposable, AsyncDisposable {
      * as Overflow (and warned about, or thrown with `strict`). Returns how many of
      * the microphone's frames went in.
      *
-     * @throws `PattieError` `CLOSED`; `ALREADY_TAKEN`; `AUDIO_LOST` with `strict`.
+     * @throws `PattieError` `CLOSED`; `ALREADY_TAKEN` while a playout, a live
+     * writer or a `write()` in progress has the microphone; `AUDIO_LOST` with
+     * `strict`.
      */
     writeNowait(data: AudioData): number {
         const bytes = audioBytes(data, this.#format.encoding);
@@ -213,7 +226,7 @@ export class Microphone implements Disposable, AsyncDisposable {
      */
     playout(format: AudioFormat = this.#format): Playout {
         const playout = call(() => this.#native.playout(nativeFormat(format)));
-        return new Playout(playout, format.encoding);
+        return this.#owned(new Playout(playout, format.encoding));
     }
 
     /**
@@ -227,7 +240,12 @@ export class Microphone implements Disposable, AsyncDisposable {
      */
     liveWriter(format: AudioFormat = this.#format): LiveWriter {
         const live = call(() => this.#native.liveWriter(nativeFormat(format)));
-        return new LiveWriter(live, format.encoding);
+        return this.#owned(new LiveWriter(live, format.encoding));
+    }
+
+    #owned<T extends Playout | LiveWriter>(output: T): T {
+        owners.set(output, this);
+        return output;
     }
 
     /** Where listeners had got to at the system's latest pass; null before it first ran. */

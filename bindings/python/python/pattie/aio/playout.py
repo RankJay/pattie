@@ -14,20 +14,25 @@ from pattie.aio.pieces import _PIECE_SECONDS, _Waits
 class AsyncPlayout:
     """A voice agent's output for asyncio code. See ``pattie.Playout``.
 
-    push() and interrupt() never wait, so they're plain calls."""
+    push() and interrupt() are plain calls: neither waits for the listeners.
+    push() converts the audio before it returns, about 0.2 s for ten minutes of
+    it, so push long audio in pieces."""
 
     def __init__(self, playout: Playout) -> None:
         self._playout = playout
         self._waits = _Waits()
 
     def push(self, data: Buffer, reply: str | None = None) -> int:
+        """See ``Playout.push``."""
         return self._playout.push(data, reply)
 
     def interrupt(self) -> Interrupted:
+        """See ``Playout.interrupt``."""
         return self._playout.interrupt()
 
     @property
     def queued_frames(self) -> int:
+        """See ``Playout.queued_frames``."""
         return self._playout.queued_frames
 
     async def wait_idle(self) -> None:
@@ -36,6 +41,7 @@ class AsyncPlayout:
             pass
 
     def close(self) -> None:
+        """See ``Playout.close``."""
         self._playout.close()
         self._waits.shut_down()
 

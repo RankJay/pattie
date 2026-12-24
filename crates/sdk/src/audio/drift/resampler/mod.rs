@@ -6,33 +6,32 @@
 //! with the same filter (ADR 0023): in lockstep, each exactly as it would be
 //! alone.
 
-use crate::audio::bessel::bessel_i0;
 use std::collections::VecDeque;
+
+mod table;
+
+use table::table;
 
 /// Taps on each side of an output's position: 32 in all.
 const HALF: usize = 16;
-/// Fractional positions the filter is tabulated at; it's interpolated between.
-const PHASES: usize = 256;
 /// One input sample, in the position's fixed point.
 const ONE: u64 = 1 << 32;
 /// The largest correction: far beyond any crystal's drift (tens of ppm).
 pub(crate) const MAX_PPM: f64 = 1_000.0;
-const KAISER_BETA: f64 = 8.6;
 
 /// Output `n` sits at an input position that advances by `step` per output
 /// (`ONE` at zero correction). It's computed from the 32 inputs around it with a
 /// Kaiser-windowed sinc at the position's fraction, so state is just those
 /// inputs and the fraction: the same output however the requests are split.
 pub(crate) struct AdaptiveResampler {
-    /// `PHASES + 1` rows of `2 * HALF` coefficients: row `p` is the filter for a
-    /// fraction `p / PHASES` (the last row is the next sample's row 0).
-    table: Vec<f64>,
+    /// The filter's rows, by fraction (`table`).
+    table: &'static [f64],
     /// Samples in each frame.
     channels: usize,
     /// The input frames around the next output, interleaved, from sample
     /// `start` on: it sits between those frames `HALF - 1` and `HALF`, at
     /// `frac`. One contiguous run, so each output reads its 32 frames as a
-    /// plain slice; spent frames are dropped from the front only now and then.
+    /// plain slice; spent frames are dropped from the front once a pull.
     window: Vec<f32>,
     /// Where the live frames begin in `window`.
     start: usize,
@@ -46,32 +45,8 @@ impl AdaptiveResampler {
     /// For frames of `channels` samples (at least 1).
     pub(crate) fn new(channels: usize) -> AdaptiveResampler {
         let channels = channels.max(1);
-        let taps = 2 * HALF;
-        let mut table = vec![0.0f64; (PHASES + 1) * taps];
-        for p in 0..=PHASES {
-            let f = p as f64 / PHASES as f64;
-            let row = &mut table[p * taps..(p + 1) * taps];
-            for (k, coefficient) in row.iter_mut().enumerate() {
-                // Distance from the output's position to input k: no rate change,
-                // so the full band passes (cutoff at Nyquist) and the zero
-                // fraction is exactly the input itself.
-                let t = k as f64 - (HALF - 1) as f64 - f;
-                let sinc = if t == 0.0 {
-                    1.0
-                } else {
-                    (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t)
-                };
-                let edge = t / HALF as f64;
-                let window = bessel_i0(KAISER_BETA * (1.0 - edge * edge).max(0.0).sqrt())
-                    / bessel_i0(KAISER_BETA);
-                *coefficient = sinc * window;
-            }
-            // Unit gain at DC for every fraction.
-            let sum: f64 = row.iter().sum();
-            row.iter_mut().for_each(|c| *c /= sum);
-        }
         AdaptiveResampler {
-            table,
+            table: table(),
             channels,
             // Silence before the first input, so output 0 is input 0.
             window: vec![0.0; (HALF - 1) * channels],
@@ -113,18 +88,8 @@ impl AdaptiveResampler {
         let mut coefficients = [0.0f64; TAPS];
         let mut sums = std::mem::take(&mut self.sums);
         let end = out.len() + n * channels;
-        while out.len() < end {
-            let live = self.window.len() - self.start;
-            if live < span {
-                // The frames this output still needs, as far as `input` has them:
-                // the same frames, in the same order, as one at a time.
-                let whole = input.len() / channels * channels;
-                let take = (span - live).min(whole);
-                self.window.extend(input.drain(..take));
-                if self.window.len() - self.start < span {
-                    break;
-                }
-            }
+        self.take_in(input, n);
+        while out.len() < end && self.window.len() - self.start >= span {
             // The two tabulated rows around the fraction, and the weight between:
             // one filter for every channel of this frame.
             let p = usize::try_from(self.frac >> 24).unwrap_or(0);
@@ -158,12 +123,28 @@ impl AdaptiveResampler {
             let frames = usize::try_from(self.frac >> 32).unwrap_or(0);
             self.start += frames * channels;
             self.frac &= ONE - 1;
-            if self.start >= 4 * span {
-                self.window.drain(..self.start);
-                self.start = 0;
-            }
         }
         self.sums = sums;
+    }
+
+    /// Moves the frames the next `n` outputs need from `input` into the window,
+    /// as far as `input` has them: in one go, not a frame per output, and no
+    /// more, as what stays in `input` is the latency the controller measures.
+    fn take_in(&mut self, input: &mut VecDeque<f32>, n: usize) {
+        if n == 0 {
+            return;
+        }
+        self.window.drain(..self.start);
+        self.start = 0;
+        let last = (self.frac + (n as u64 - 1) * self.step) >> 32;
+        let needed = (2 * HALF + usize::try_from(last).unwrap_or(0)) * self.channels;
+        let whole = input.len() / self.channels * self.channels;
+        let take = needed.saturating_sub(self.window.len()).min(whole);
+        let (front, back) = input.as_slices();
+        let head = take.min(front.len());
+        self.window.extend_from_slice(&front[..head]);
+        self.window.extend_from_slice(&back[..take - head]);
+        input.drain(..take);
     }
 }
 

@@ -79,11 +79,13 @@ impl LiveWriter {
     /// converted to the Device's own. Returns how many of the Device's frames
     /// were queued.
     pub fn push_bytes(&self, bytes: &[u8]) -> usize {
-        let samples = self
+        // Held until the audio is queued, as in `Playout::push_bytes`: pieces from
+        // two threads queue in the order they were converted.
+        let mut converter = self
             .converter
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .samples(bytes);
+            .unwrap_or_else(PoisonError::into_inner);
+        let samples = converter.samples(bytes);
         self.push(&samples)
     }
 

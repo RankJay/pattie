@@ -18,7 +18,7 @@ pub fn drift(name: &str, seconds: u64, ppm: f64, correct: bool) -> Result<(), St
         .name(name)
         .format(48_000, 1)
         .create()
-        .map_err(|e| format!("couldn't create the microphone: {e}"))?;
+        .map_err(|e| create_error("the microphone", e))?;
     let live = mic
         .live_writer(pattie::AudioFormat::DEVICE)
         .map_err(|e| e.to_string())?;

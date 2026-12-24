@@ -121,3 +121,28 @@ fn a_stereo_source_at_44_1_khz_200_ppm_fast_holds_40_ms_in_lockstep() {
         "the channels move in lockstep"
     );
 }
+
+#[test]
+fn a_long_hold_is_not_taken_for_drift() {
+    let (backend, mic, live) = setup();
+    let mut ns = 0;
+    let mut pass = |frames: usize, after_ns: u64| {
+        ns += after_ns;
+        live.push(&vec![0.5; frames]);
+        backend.system_read_at(mic.id(), 480, ns).unwrap();
+        live.shared.pump();
+        live.stats().correction_ppm
+    };
+    live.push(&vec![0.5; target(&live)]);
+    live.shared.pump();
+    let before = (0..100).map(|_| pass(480, 10_000_000)).last().unwrap();
+
+    // Ten minutes with nobody recording, the queue 60 frames off after them.
+    pass(540, 600_000_000_000);
+    let after = (0..100).map(|_| pass(480, 10_000_000)).last().unwrap();
+
+    assert!(
+        (after - before).abs() < 20.0,
+        "from {before} to {after} ppm"
+    );
+}

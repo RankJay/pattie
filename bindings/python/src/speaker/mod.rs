@@ -18,8 +18,11 @@ struct Reading {
 
 /// A virtual speaker: audio other apps play to it is what the app reads.
 ///
-/// Locks are always taken `reading`, then `device`. Only `reading` is held while
-/// waiting for audio.
+/// Other apps list it by `name` until it's closed. It runs at `rate` with
+/// `channels`, as a Microphone does. `format` is what read() returns (32-bit
+/// float at the speaker's rate and channels when left out).
+// Locks are always taken `reading`, then `device`. Only `reading` is held while
+// waiting for audio.
 #[pyclass(module = "pattie")]
 pub(crate) struct Speaker {
     id: u32,

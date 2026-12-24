@@ -11,6 +11,7 @@ from pattie._native import (
     LiveWriter,
     Microphone,
     Stats,
+    _audio_bytes,
 )
 from pattie.aio.pieces import _PIECE_SECONDS, _Waits
 from pattie.aio.playout import AsyncPlayout
@@ -39,10 +40,12 @@ class AsyncMicrophone:
         self._format = format or device
         self._input = Converter(self._format, device)
         self._frame_bytes = _SAMPLE_BYTES * channels
-        # What one wait is handed: twice what it can play in its 100 ms, so it
-        # still ends by its timeout, never by running dry. Handing it the whole
-        # remainder instead would copy all of it on every wait (quadratic).
-        self._piece_bytes = self._frame_bytes * round(rate * 2 * _PIECE_SECONDS)
+        # What is converted at once, and the most one wait is handed: twice what
+        # it can play in its 100 ms. Converting all of a long reply first would
+        # hold up the event loop (50 ms for a minute of it), and handing a wait
+        # the whole remainder would copy all of it every time (quadratic).
+        piece_frames = round(self._format.rate * 2 * _PIECE_SECONDS)
+        self._piece_bytes = self._format.frame_bytes * piece_frames
         self._mic = Microphone(
             name, rate=rate, channels=channels, strict=strict, _backend=_backend
         )
@@ -50,42 +53,53 @@ class AsyncMicrophone:
 
     @property
     def id(self) -> int:
+        """See ``Microphone.id``."""
         return self._mic.id
 
     @property
     def format(self) -> AudioFormat:
+        """What write() takes."""
         return self._format
 
     @property
     def rate(self) -> int:
+        """See ``Microphone.rate``."""
         return self._mic.rate
 
     @property
     def channels(self) -> int:
+        """See ``Microphone.channels``."""
         return self._mic.channels
 
     @property
     def closed(self) -> bool:
+        """See ``Microphone.closed``."""
         return self._mic.closed
 
     @property
     def played_ms(self) -> int:
+        """See ``Microphone.played_ms``. Never waits."""
         return self._mic.played_ms
 
     @property
     def stats(self) -> Stats:
+        """See ``Microphone.stats``. Never waits."""
         return self._mic.stats
 
     async def write(self, data: Buffer) -> int:
         """Writes ``data`` at the pace listeners take it, without blocking the
         event loop. Returns how many of the microphone's frames went in."""
-        samples = memoryview(self._input.convert(data))
-        written = 0
-        while written * self._frame_bytes < len(samples):
-            start = written * self._frame_bytes
-            piece = samples[start : start + self._piece_bytes]
-            written += await self._waits.run(self._mic.write, piece, _PIECE_SECONDS)
-        return written
+        # The caller may change or free anything but bytes while this waits.
+        audio = memoryview(data if isinstance(data, bytes) else _audio_bytes(data))
+        total = 0
+        for start in range(0, len(audio), self._piece_bytes):
+            samples = memoryview(self._input.convert(audio[start : start + self._piece_bytes]))
+            written = 0
+            while written * self._frame_bytes < len(samples):
+                rest = samples[written * self._frame_bytes :]
+                written += await self._waits.run(self._mic.write, rest, _PIECE_SECONDS)
+            total += written
+        return total
 
     def write_nowait(self, data: Buffer) -> int:
         """Writes what fits right now; the rest is dropped (and logged). Never waits."""

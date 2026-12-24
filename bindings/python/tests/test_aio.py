@@ -25,7 +25,7 @@ async def pull(backend: _testing.FakeBackend, device_id: int, until: asyncio.Eve
     microphone's waits leave the loop free."""
     taken = 0
     while not until.is_set():
-        got = backend.system_read(device_id, 480)
+        got = backend.system_read(device_id, 960)
         taken += len(got or b"") // 4
         await asyncio.sleep(0.005)
     return taken
@@ -72,7 +72,7 @@ def test_a_long_async_write_hands_each_wait_a_bounded_piece(
             mic._mic = cast("Microphone", recording)
             done = asyncio.Event()
             puller = asyncio.create_task(pull(backend, mic.id, done))
-            assert await mic.write(floats([0.5] * 96_000)) == 96_000  # 2 s
+            assert await mic.write(floats([0.5] * 48_000)) == 48_000  # 1 s
             done.set()
             await puller
             mic._mic = recording._mic

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+mod buffers;
 mod clock_point;
 mod converter;
 mod device;
@@ -23,10 +24,12 @@ mod format;
 mod live_writer;
 mod microphone;
 mod playout;
+mod slot;
 mod speaker;
 mod stable_id;
 mod stats;
 
+use buffers::*;
 use clock_point::*;
 use converter::*;
 use device::*;
@@ -35,6 +38,7 @@ use format::*;
 use live_writer::*;
 use microphone::*;
 use playout::*;
+use slot::*;
 use speaker::*;
 use stats::*;
 
@@ -74,36 +78,9 @@ fn deadline(timeout: Option<f64>) -> PyResult<Instant> {
         .unwrap_or_else(Instant::now))
 }
 
-/// The bytes of any buffer (`bytes`, `bytearray`, `memoryview`, a NumPy array,
-/// ...), copied once. The copy is made while the GIL is held, so no other Python
-/// thread can change the audio while it's being written.
-fn audio_bytes(data: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    if data.is_instance_of::<pyo3::types::PyString>() {
-        return Err(PyTypeError::new_err("audio must be bytes-like, not str"));
-    }
-    let view = PyMemoryView::from(data).map_err(|_| {
-        PyTypeError::new_err("audio must be bytes-like (bytes, bytearray, memoryview, array)")
-    })?;
-    // As plain bytes, whatever the buffer's own element type (a float32 array,
-    // say): the AudioFormat says how to read them.
-    let bytes = view.call_method1("cast", ("B",))?;
-    PyBuffer::<u8>::get(&bytes)?.to_vec(data.py())
-}
-
-fn f32_bytes(samples: &[f32]) -> Vec<u8> {
-    samples
-        .iter()
-        .flat_map(|sample| sample.to_le_bytes())
-        .collect()
-}
-
-fn f32_samples(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|sample| f32::from_le_bytes(*sample))
-        .collect()
+/// A bool as Python writes it, for a `__repr__`.
+fn py_bool(value: bool) -> &'static str {
+    if value { "True" } else { "False" }
 }
 
 fn closed() -> PyErr {
@@ -166,6 +143,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<LiveWriter>()?;
     module.add_class::<LiveStats>()?;
     module.add_function(wrap_pyfunction!(stable_id::stable_id, module)?)?;
+    module.add_function(wrap_pyfunction!(buffers::_audio_bytes, module)?)?;
     #[cfg(feature = "fake-backend")]
     module.add_class::<fake_backend::FakeBackend>()?;
     #[cfg(feature = "fake-backend")]

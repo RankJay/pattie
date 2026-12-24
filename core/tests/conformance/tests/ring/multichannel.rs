@@ -73,6 +73,17 @@ fn a_stereo_pcm16_write_converts_every_sample() {
 }
 
 #[test]
+fn stereo_silence_covers_every_sample_of_its_frames() {
+    let mut ring = Ring::with_format(256, 48_000, 2);
+    ring.system_write(&[1.0; 512]);
+    ring.app_read(256);
+
+    ring.system_write_silence(256);
+
+    assert_eq!(ring.app_read(256), [0.0; 512]);
+}
+
+#[test]
 fn a_stereo_stale_skip_keeps_whole_frames() {
     let mut ring = Ring::with_format(256, 48_000, 2);
     ring.app_write(&stereo(0, 100));

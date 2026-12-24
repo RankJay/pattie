@@ -43,36 +43,12 @@ pub fn cable(render: &str, capture: &str, seconds: u64) -> Result<(), String> {
 
 /// The active endpoint whose friendly name contains `wanted` (`pick_endpoint`).
 fn endpoint_named(flow: EDataFlow, wanted: &str) -> Result<IMMDevice, String> {
-    // SAFETY: standard COM calls on objects this function owns.
-    unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|e| format!("device enumerator: {e}"))?;
-        let devices = enumerator
-            .EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)
-            .map_err(|e| format!("enumerate endpoints: {e}"))?;
-        let mut found = Vec::new();
-        for i in 0..devices.GetCount().unwrap_or(0) {
-            let Ok(device) = devices.Item(i) else {
-                continue;
-            };
-            let Ok(store) = device.OpenPropertyStore(STGM_READ) else {
-                continue;
-            };
-            let Ok(value) = store.GetValue(&PKEY_Device_FriendlyName) else {
-                continue;
-            };
-            let Ok(text) = PropVariantToStringAlloc(&value) else {
-                continue;
-            };
-            let name = text.to_string().unwrap_or_default();
-            CoTaskMemFree(Some(text.0 as _));
-            found.push((name, device));
-        }
-        let names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
-        let index = pick_endpoint(&names, wanted)?;
-        let (name, device) = found.swap_remove(index);
-        println!("endpoint \"{name}\"");
-        Ok(device)
-    }
+    let mut found: Vec<(String, IMMDevice)> = active_endpoints(flow)?
+        .into_iter()
+        .filter_map(|(device, store)| Some((text(&store, &PKEY_Device_FriendlyName)?, device)))
+        .collect();
+    let names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
+    let (name, device) = found.swap_remove(pick_endpoint(&names, wanted)?);
+    println!("endpoint \"{name}\"");
+    Ok(device)
 }

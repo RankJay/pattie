@@ -12,8 +12,10 @@ def test_a_microphone_gets_an_id_and_with_closes_it(backend: _testing.FakeBacken
     with pattie.Microphone("Agent Mic", _backend=backend) as mic:
         first_id = mic.id
         assert not mic.closed
+        assert repr(mic) == f"Microphone(id={first_id}, closed=False)"
 
     assert mic.closed
+    assert repr(mic) == f"Microphone(id={first_id}, closed=True)"
     # The name is free again once the first one is closed.
     with pattie.Microphone("Agent Mic", _backend=backend) as again:
         assert again.id != first_id
@@ -68,3 +70,16 @@ def test_using_a_closed_device_raises_value_error(backend: _testing.FakeBackend)
 def test_without_the_driver_the_error_says_how_to_install_it() -> None:
     with pytest.raises(pattie.DriverNotInstalled, match="pattie-cli install"):
         pattie.Microphone("Agent Mic")
+
+
+def test_a_format_that_cannot_be_converted_never_makes_a_device(
+    backend: _testing.FakeBackend,
+) -> None:
+    """Six channels can't become two: refused before other apps see a device."""
+    stereo = pattie.AudioFormat(48_000, channels=2)
+    with pattie.Microphone("First", _backend=backend) as first:
+        for device in (pattie.Microphone, pattie.Speaker):
+            with pytest.raises(pattie.UnsupportedFormat):
+                device("Refused", channels=6, format=stereo, _backend=backend)
+        with pattie.Microphone("Second", _backend=backend) as second:
+            assert second.id == first.id + 1, "a refused device took an ID"

@@ -8,6 +8,7 @@
 use pattie::backend::Backend;
 use pattie::{Device, DeviceBuilder, Kind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// What the suite needs from a backend: a backend, and the system's side of
@@ -72,25 +73,30 @@ fn system_pause() {
     std::thread::sleep(Duration::from_millis(10));
 }
 
-/// The system pulling 10 ms packets for `duration`, while `during` runs on this
-/// thread; returns what the system took.
+/// The system pulling 10 ms packets for `duration`, and on until `during` returns
+/// (it runs on this thread; on a busy machine it can take longer, up to 10 s);
+/// returns what the system took.
 fn system_pulls_while<T>(
     backend: &dyn BackendUnderTest,
     mic: &Device,
     duration: Duration,
     during: impl FnOnce() -> T,
 ) -> (Vec<f32>, T) {
+    let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let system = scope.spawn(|| {
             let mut taken = Vec::new();
-            let until = Instant::now() + duration;
-            while Instant::now() < until {
+            let start = Instant::now();
+            while start.elapsed() < duration
+                || !done.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(10)
+            {
                 taken.extend(backend.system_read(mic.id(), 480).unwrap());
                 system_pause();
             }
             taken
         });
         let result = during();
+        done.store(true, Ordering::Release);
         (system.join().unwrap(), result)
     })
 }
@@ -104,7 +110,7 @@ fn reply(frames: u16) -> Vec<f32> {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "the test waits before interrupting; precision doesn't matter"
+    reason = "a test's wait before and after an interrupt; precision doesn't matter"
 )]
 fn sleep_ms(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));

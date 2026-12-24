@@ -155,7 +155,11 @@ fn the_pieces_the_feeder_empties_are_handed_out_once_to_be_freed() {
     queue.take_to(&mut out); // empties the first two pieces, not the third
 
     assert_eq!(out, [1.0, 2.0, 3.0, 4.0]);
-    assert_eq!(queue.take_spent(), [vec![1.0, 2.0], vec![3.0]]);
+    let mut other = Queue::default();
+    queue.swap_spent(&mut other);
+    assert_eq!(other.spent, [vec![1.0, 2.0], vec![3.0]]);
     // Handed out, not kept: the queue holds no more than what's waiting.
-    assert!(queue.take_spent().is_empty());
+    other.clear();
+    queue.swap_spent(&mut other);
+    assert!(other.spent.is_empty());
 }

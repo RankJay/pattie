@@ -69,3 +69,22 @@ async def test_interrupt_cuts_the_agent_and_stop_closes_the_devices(
     assert calls == after_stop, "input_callback ran after stop()"
     assert interface.microphone.closed
     assert interface.speaker.closed
+
+
+async def test_the_agent_hears_the_speaker_with_eager_tasks_too(
+    backend: _testing.FakeBackend,
+) -> None:
+    """An eager task runs before create_task() returns: the sender must not take that for
+    a stop."""
+    asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+    interface = AsyncPattieAudioInterface(input_chunk_ms=20, _backend=backend)
+    heard = asyncio.Event()
+
+    async def input_callback(_audio: bytes) -> None:
+        heard.set()
+
+    await interface.start(input_callback)
+    try:
+        await asyncio.wait_for(heard.wait(), 5)
+    finally:
+        await interface.stop()

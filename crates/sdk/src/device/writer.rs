@@ -65,7 +65,7 @@ impl Writer {
     pub fn write_paced(&mut self, samples: &[f32], deadline: Instant) -> Result<usize, Error> {
         let frames = self.inner.whole_frames(samples)?;
         let channels = self.inner.ring.channels();
-        let _pro_audio = ProAudio::register();
+        let mut pro_audio = None;
         let mut written = 0;
         while written < frames {
             let room = self.inner.room_below_lead();
@@ -81,7 +81,9 @@ impl Writer {
             if now >= deadline || self.inner.stopped() {
                 break;
             }
-            // The system rings after each pull, which is what makes room.
+            // The system rings after each pull, which is what makes room. From here
+            // on the thread must run as soon as it does.
+            pro_audio.get_or_insert_with(ProAudio::register);
             self.inner.doorbell.wait(Some(deadline - now));
         }
         Ok(written)
@@ -90,16 +92,23 @@ impl Writer {
     /// Waits until the system has taken everything written so far (the Ring is
     /// empty): true then, false if `deadline` passed first.
     pub fn wait_for_playout(&self, deadline: Instant) -> bool {
-        loop {
+        let mut rung = false;
+        let taken = loop {
             if self.inner.ring.buffered() == 0 {
-                return true;
+                break true;
             }
             let now = Instant::now();
             if now >= deadline || self.inner.stopped() {
-                return false;
+                break false;
             }
-            self.inner.doorbell.wait(Some(deadline - now));
+            rung |= self.inner.doorbell.wait(Some(deadline - now));
+        };
+        if rung {
+            // One ring wakes one waiter, and `&self` lets several threads wait
+            // here: passed on, so the others don't sleep to their deadlines.
+            self.inner.doorbell.ring();
         }
+        taken
     }
 
     /// When the system will take the next frame written (after what's already in

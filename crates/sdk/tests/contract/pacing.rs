@@ -7,6 +7,7 @@ contract_suite!(
     write_paced_stops_at_its_deadline_with_only_the_lead_written,
     wait_for_playout_is_true_once_the_system_has_taken_everything,
     wait_for_playout_waits_while_the_system_takes_the_audio,
+    the_last_pass_ends_every_wait_for_playout_on_one_writer,
     read_paced_returns_as_soon_as_the_system_plays_audio,
     read_paced_returns_nothing_once_its_deadline_passes,
     read_paced_into_room_for_one_frame_waits_for_it,
@@ -154,4 +155,26 @@ fn read_paced_into_room_for_one_frame_waits_for_it(backend: &dyn BackendUnderTes
     });
 
     assert_eq!((got, out[0]), (1, 0.25));
+}
+
+fn the_last_pass_ends_every_wait_for_playout_on_one_writer(backend: &dyn BackendUnderTest) {
+    let mic = builder(backend).name("Agent Mic").create().unwrap();
+    let mut tx = mic.writer().unwrap();
+    tx.write(&[0.5; 480]).unwrap();
+    let far = Instant::now() + Duration::from_secs(10);
+
+    let (taken, after_pass) = std::thread::scope(|scope| {
+        let waiters = [(); 3].map(|()| scope.spawn(|| tx.wait_for_playout(far)));
+        system_pause();
+        system_pause();
+        let passed = Instant::now();
+        backend.system_read(mic.id(), 480).unwrap();
+        (waiters.map(|w| w.join().unwrap()), passed.elapsed())
+    });
+
+    assert_eq!(taken, [true; 3]);
+    assert!(
+        after_pass < Duration::from_secs(5),
+        "{after_pass:?} after the pass"
+    );
 }

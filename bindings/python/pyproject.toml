@@ -22,6 +22,12 @@ classifiers = [
 # No runtime dependencies: nothing to install besides this package.
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/RankJay/pattie"
+Documentation = "https://github.com/RankJay/pattie/tree/main/bindings/python#readme"
+Source = "https://github.com/RankJay/pattie/tree/main/bindings/python"
+Issues = "https://github.com/RankJay/pattie/issues"
+
 [dependency-groups]
 dev = [
     "maturin>=1.16,<2",

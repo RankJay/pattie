@@ -1,8 +1,9 @@
 //! MMCSS "Pro Audio" for the thread that keeps a Microphone's Ring topped up, so
 //! a loaded machine still runs it on time once its doorbell rings. A library
 //! mustn't change an app's thread for good, so the registration lasts only as long
-//! as the guard: one paced call, or the playout's own feeder thread. Elsewhere it
-//! does nothing.
+//! as the guard: from a paced call's first wait to its return, or the playout's own
+//! feeder thread. Registering takes microseconds, a hundred times the copy of a
+//! packet, so a paced call that needn't wait doesn't. Elsewhere it does nothing.
 
 /// The registration, reverted when dropped. Not `Send`: it belongs to the thread
 /// that made it.
@@ -18,10 +19,10 @@ impl ProAudio {
         #[cfg(windows)]
         {
             use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
-            let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+            let task = windows_sys::w!("Pro Audio");
             let mut index = 0u32;
             // SAFETY: a NUL-terminated task name and an out-parameter; null on failure.
-            let handle = unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index) };
+            let handle = unsafe { AvSetMmThreadCharacteristicsW(task, &mut index) };
             ProAudio { handle }
         }
         #[cfg(not(windows))]

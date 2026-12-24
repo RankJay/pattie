@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// A Playout's SDK object, shared by the Python Playout and the microphone that
-/// handed it out, so closing the microphone ends it too. `None` once closed.
-pub(crate) type PlayoutSlot = Arc<RwLock<Option<Arc<sdk::Playout>>>>;
+/// The longest wait_idle() holds the Playout at a time, and so the longest
+/// close() waits for it: about one pass of the system.
+const IDLE_PIECE: Duration = Duration::from_millis(10);
 
 /// What interrupt() cut: the reply listeners were hearing and how much of it they
 /// heard, and how much was dropped before it reached them.
@@ -50,19 +50,25 @@ impl Interrupted {
 /// played at the listeners' pace; interrupt() stops it at once.
 #[pyclass(module = "pattie")]
 pub(crate) struct Playout {
-    /// Shared, so push() and interrupt() from other threads don't wait behind a
-    /// wait_idle() in progress, and with the microphone, whose close() ends it.
-    pub(crate) inner: PlayoutSlot,
+    pub(crate) slot: Arc<Slot<sdk::Playout>>,
 }
 
 impl Playout {
-    fn get(&self) -> PyResult<Arc<sdk::Playout>> {
-        self.inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .ok_or_else(|| PyValueError::new_err("this Playout is closed"))
+    /// Waits, without the GIL, until everything pushed has been heard or `end`
+    /// passes, and says whether it was. `None` once closed.
+    fn idle_by(&self, end: Instant) -> Option<bool> {
+        loop {
+            let piece = end.min(Instant::now() + IDLE_PIECE);
+            let idle = self.slot.long(|playout| playout.wait_idle(piece))?;
+            if idle || Instant::now() >= end {
+                return Some(idle);
+            }
+        }
     }
+}
+
+fn playout_closed() -> PyErr {
+    PyValueError::new_err("this Playout is closed")
 }
 
 #[pymethods]
@@ -80,19 +86,24 @@ impl Playout {
         reply: Option<String>,
     ) -> PyResult<usize> {
         let bytes = audio_bytes(data)?;
-        let playout = self.get()?;
         // Copied once with the GIL held; converting and queueing (and freeing the
         // copy) without it, so other threads go on meanwhile.
-        Ok(py.detach(move || match reply {
-            Some(reply) => playout.push_reply_bytes(&reply, &bytes),
-            None => playout.push_bytes(&bytes),
-        }))
+        py.detach(move || {
+            self.slot.long(|playout| match reply {
+                Some(reply) => playout.push_reply_bytes(&reply, &bytes),
+                None => playout.push_bytes(&bytes),
+            })
+        })
+        .ok_or_else(playout_closed)
     }
 
     /// Stops the current reply: whatever is still queued is dropped, and the
     /// result says which reply listeners were hearing and how much of it.
-    fn interrupt(&self) -> PyResult<Interrupted> {
-        let cut = self.get()?.interrupt();
+    fn interrupt(&self, py: Python<'_>) -> PyResult<Interrupted> {
+        // It waits for a push in another thread to finish converting.
+        let cut = py
+            .detach(|| self.slot.long(sdk::Playout::interrupt))
+            .ok_or_else(playout_closed)?;
         let heard_ms = cut.heard_ms();
         Ok(Interrupted {
             reply: cut.reply,
@@ -104,26 +115,19 @@ impl Playout {
 
     /// Waits until everything pushed has been heard: True then, False if
     /// `timeout` (seconds) ran out first, or the Playout or its microphone was
-    /// closed (from another thread, say: the wait then ends within about 100 ms).
+    /// closed (from another thread, say: the wait then ends within about 10 ms).
     #[pyo3(signature = (timeout = None))]
     fn wait_idle(&self, py: Python<'_>, timeout: Option<f64>) -> PyResult<bool> {
         let deadline = deadline(timeout)?;
-        let mut playout = self.get()?;
-        // In 100 ms pieces, as Microphone.wait_for_playout: the Playout (and so
-        // the Device) is held for one piece at a time, so a close from another
-        // thread ends the wait, and Ctrl+C gets through between pieces.
+        self.slot.short(|_| ()).ok_or_else(playout_closed)?;
+        // In 100 ms pieces, as Microphone.wait_for_playout: Ctrl+C gets through
+        // between them.
         loop {
-            let piece = piece_end(deadline);
-            if py.detach(|| playout.wait_idle(piece)) {
-                return Ok(true);
-            }
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            py.check_signals()?;
-            match self.get() {
-                Ok(next) => playout = next,
-                Err(_) => return Ok(false), // closed meanwhile
+            match py.detach(|| self.idle_by(piece_end(deadline))) {
+                Some(true) => return Ok(true),
+                None => return Ok(false), // closed meanwhile
+                Some(false) if Instant::now() >= deadline => return Ok(false),
+                Some(false) => py.check_signals()?,
             }
         }
     }
@@ -131,15 +135,15 @@ impl Playout {
     /// Frames waiting to be played.
     #[getter]
     fn queued_frames(&self) -> PyResult<u64> {
-        Ok(self.get()?.queued_frames())
+        self.slot
+            .short(sdk::Playout::queued_frames)
+            .ok_or_else(playout_closed)
     }
 
     /// Stops playing and gives the microphone's writer back. Closing twice is fine.
-    fn close(&self) {
-        self.inner
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+    fn close(&self, py: Python<'_>) {
+        // Ending it waits for its feeder thread, so without the GIL.
+        py.detach(|| self.slot.close());
     }
 
     fn __enter__(slf: Py<Self>) -> Py<Self> {
@@ -148,11 +152,12 @@ impl Playout {
 
     fn __exit__(
         &self,
+        py: Python<'_>,
         _kind: Option<&Bound<'_, PyAny>>,
         _value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
     ) -> bool {
-        self.close();
+        self.close(py);
         false
     }
 }

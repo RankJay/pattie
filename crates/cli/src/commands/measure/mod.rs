@@ -26,9 +26,11 @@ use crate::args::DeviceFormat;
 use crate::clicks::{
     ClickDetector, HNS_PER_SECOND, Sent, frames_to_hns, pair_clicks, spread, target_note,
 };
+use crate::create_error::create_error;
+use crate::frame_check::{self, Arrival, Checker, ClockSample};
 use crate::gap_meter::GapMeter;
 use crate::pick_endpoint::pick_endpoint;
-use pattie::{Device, Kind};
+use pattie::{Device, Kind, Reader, TimedRead};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -39,8 +41,8 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, DEVICE_STATE_ACTIVE, EDataFlow, IAudioCaptureClient,
-    IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    WAVEFORMATEX, eCapture, eRender,
+    IAudioClient, IAudioClock, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, WAVEFORMATEX, eCapture, eRender,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{
@@ -48,21 +50,24 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::core::GUID;
 
 mod cable;
 mod drift;
 mod endpoints;
+mod frames;
 mod mic;
 mod speaker;
 mod wasapi;
 
 pub use cable::cable;
 pub use drift::drift;
-use endpoints::find_endpoint;
+use endpoints::{active_endpoints, find_endpoint, text};
+use frames::measure_frames;
 use mic::measure_mic;
-use speaker::measure_speaker;
-use wasapi::{capture_clicks, render_clicks};
+use speaker::{measure_speaker, open_speaker, read_times};
+use wasapi::{capture_clicks, render_clicks, render_frame_numbers};
 
 const CLICK_PERIOD: Duration = Duration::from_millis(500);
 /// A click lasts 1 ms: a thousandth of a second of frames.
@@ -104,10 +109,13 @@ pub fn run(direction: &str, name: &str, seconds: u64, format: DeviceFormat) -> R
         .ok()
         .map_err(|e| format!("COM: {e}"))?;
     let duration = Duration::from_secs(seconds);
+    if direction == "frames" {
+        return measure_frames(name, duration, format);
+    }
     let (run, stats_before, stats_after) = match direction {
         "mic" => measure_mic(name, duration, format)?,
         "speaker" => measure_speaker(name, duration, format)?,
-        _ => return Err("measure needs `mic` or `speaker`".into()),
+        _ => return Err("measure needs `mic`, `speaker` or `frames`".into()),
     };
     report(direction, &run, Some((stats_before, stats_after)));
     Ok(())

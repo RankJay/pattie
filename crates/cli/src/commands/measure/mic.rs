@@ -18,7 +18,7 @@ pub(super) fn measure_mic(
         .kind(Kind::Microphone)
         .format(format.rate, format.channels)
         .create()
-        .map_err(|e| format!("couldn't create the microphone: {e}"))?;
+        .map_err(|e| create_error("the microphone", e))?;
     let mut tx = mic.writer().map_err(|e| e.to_string())?;
     let endpoint = find_endpoint(eCapture, name, Kind::Microphone, format)?;
     let stop = Arc::new(AtomicBool::new(false));

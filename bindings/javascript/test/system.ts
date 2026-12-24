@@ -1,5 +1,9 @@
 // The system's side in the tests: what Windows' audio engine or PipeWire would do.
 
+import { setTimeout as sleep } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
 import type { FakeBackend } from '#testing';
 
 /** Samples `0, 1/n, 2/n, ...`: audio whose order a test can check. */
@@ -42,4 +46,15 @@ export function nextWarning(call: string): Promise<Error & { code?: string }> {
         };
         process.on('warning', listener);
     });
+}
+
+/** Collects all garbage, and lets what it frees be finalized. */
+export async function collectGarbage(): Promise<void> {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    for (let i = 0; i < 3; i++) {
+        await sleep(5); // finalizers run between turns of the event loop
+        gc();
+    }
+    await sleep(5);
 }

@@ -12,7 +12,7 @@ fn named_backend(
     };
     #[cfg(feature = "fake-backend")]
     if let Ok(test) = backend.cast::<fake_backend::FakeBackend>() {
-        return Ok(Some(test.get().inner.backend()));
+        return Ok(Some(test.get().backend()));
     }
     Err(PyTypeError::new_err(format!(
         "_backend must be a pattie._testing.FakeBackend, not {}",
@@ -20,7 +20,10 @@ fn named_backend(
     )))
 }
 
+/// Makes the Device, without the GIL: the system can take a while (PipeWire up to
+/// 2 s when it's busy), and the app's other threads go on meanwhile.
 pub(crate) fn create(
+    py: Python<'_>,
     name: &str,
     kind: sdk::Kind,
     format: sdk::AudioFormat,
@@ -33,5 +36,5 @@ pub(crate) fn create(
     if let Some(chosen) = named_backend(backend)? {
         builder = builder.backend(chosen);
     }
-    builder.create().map_err(to_py)
+    py.detach(|| builder.create()).map_err(to_py)
 }

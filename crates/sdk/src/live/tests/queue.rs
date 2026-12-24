@@ -1,6 +1,7 @@
 //! A queue past one second, and frames split across pushes.
 
 use super::*;
+use std::time::{Duration, Instant};
 
 #[test]
 fn a_queue_past_one_second_drops_its_oldest_audio_back_to_the_target() {
@@ -66,4 +67,26 @@ fn a_frame_split_across_pushes_counts_once_its_last_sample_arrives() {
 
     assert_eq!((first, second), (1, 1));
     assert_eq!(live.stats().queued_frames, 2);
+}
+
+#[test]
+fn push_bytes_holds_its_conversion_until_the_audio_is_queued() {
+    // Else a push from another thread queues between the two, out of order.
+    let (_backend, _mic, live) = setup();
+    let converting = || live.converter.try_lock().is_err();
+
+    let held = std::thread::scope(|scope| {
+        let queue = live.shared.lock(); // the push converts, then waits for this
+        scope.spawn(|| live.push_bytes(&[0; 1_920]));
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while !converting() && Instant::now() < give_up {
+            std::thread::yield_now();
+        }
+        std::thread::park_timeout(Duration::from_millis(20));
+        let held = converting();
+        drop(queue);
+        held
+    });
+
+    assert!(held, "let go before the audio was queued");
 }

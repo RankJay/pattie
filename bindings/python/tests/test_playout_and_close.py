@@ -62,7 +62,7 @@ def test_closing_from_another_thread_during_a_write_does_not_hang(
 
 def test_stats_can_be_read_while_a_write_waits(backend: _testing.FakeBackend) -> None:
     with pattie.Microphone("Agent Mic", _backend=backend) as mic:
-        # Nobody pulls, so this write waits until its timeout (2 s).
+        # Nobody pulls, so this write waits until it's closed.
         writer = threading.Thread(target=mic.write, args=(floats([0.1] * 48_000), 2.0))
         writer.start()
         time.sleep(0.05)
@@ -71,6 +71,7 @@ def test_stats_can_be_read_while_a_write_waits(backend: _testing.FakeBackend) ->
         stats, played = mic.stats, mic.played_ms  # a meter, from another thread
         waited = time.monotonic() - started
 
+        mic.close()
         writer.join(timeout=5)
     assert waited < 0.5, f"stats waited {waited:.2f} s for the write"
     assert stats.buffered_frames == backend.lead_frames
@@ -134,3 +135,42 @@ def test_unnamed_audio_reports_no_reply(backend: _testing.FakeBackend) -> None:
     with pattie.Microphone("Agent Mic", _backend=backend) as mic, mic.playout() as playout:
         playout.push(floats([0.5] * 4_800))
         assert playout.interrupt().reply is None
+
+
+def waiting(playout: pattie.Playout) -> tuple[threading.Thread, list[bool]]:
+    """A thread in `playout.wait_idle()` for audio that nobody records."""
+    result: list[bool] = []
+    playout.push(bytes(4 * 48_000))
+    thread = threading.Thread(target=lambda: result.append(playout.wait_idle()))
+    thread.start()
+    time.sleep(0.02)  # let it start waiting
+    return thread, result
+
+
+def test_closing_a_playout_during_a_wait_idle_frees_the_writer(
+    backend: _testing.FakeBackend,
+) -> None:
+    with pattie.Microphone("Agent Mic", _backend=backend) as mic:
+        for _ in range(5):
+            playout = mic.playout()
+            thread, result = waiting(playout)
+
+            playout.close()
+
+            mic.playout().close()  # AlreadyTaken while the wait still had it
+            thread.join(timeout=5)
+            assert result == [False]
+
+
+def test_closing_a_microphone_during_a_wait_idle_frees_its_name(
+    backend: _testing.FakeBackend,
+) -> None:
+    for _ in range(20):
+        mic = pattie.Microphone("Agent Mic", _backend=backend)
+        thread, result = waiting(mic.playout())
+
+        mic.close()
+
+        pattie.Microphone("Agent Mic", _backend=backend).close()  # or DuplicateName
+        thread.join(timeout=5)
+        assert result == [False]

@@ -73,3 +73,16 @@ def test_the_devices_can_have_other_names(backend: _testing.FakeBackend) -> None
         pattie.Microphone("Bot Mic", _backend=backend)
     with pytest.raises(pattie.DuplicateName):
         pattie.Speaker("Bot Speaker", _backend=backend)
+
+
+def test_if_the_speakers_name_is_taken_the_microphones_stays_free(
+    backend: _testing.FakeBackend,
+) -> None:
+    taken = pattie.Speaker("Agent Speaker", _backend=backend)
+    # The error (kept here, as in an except block) holds on to the half-made object: its
+    # microphone used to stay open, so a retry under another speaker name failed too.
+    with pytest.raises(pattie.DuplicateName) as _refused:
+        PattieAudioInterface(_backend=backend)
+    interface = PattieAudioInterface(speaker_name="Agent Speaker 2", _backend=backend)
+    assert not interface.microphone.closed
+    taken.close()

@@ -1,7 +1,9 @@
-//! `Microphone`: its state, what it is written in, and how losses are reported.
+//! `Microphone`: its state, and how losses are reported.
 
 use super::*;
+use input::*;
 
+mod input;
 mod methods;
 
 /// Makes lost audio visible: a call that lost some logs a warning (logger
@@ -121,71 +123,20 @@ fn warn(py: Python<'_>, text: &str) -> PyResult<()> {
 /// What a microphone handed out in place of write(): a Playout or a LiveWriter.
 /// Closing the microphone closes it too.
 enum Handed {
-    Playout(PlayoutSlot),
-    Live(LiveSlot),
-}
-
-/// How a microphone turns what write() is given into the Device's samples.
-enum Input {
-    /// Already the Device's format (float at its rate and channels): read as it
-    /// is. `tail` holds the bytes of a frame split across calls, as the
-    /// Converter would.
-    Device { tail: Vec<u8>, frame_bytes: usize },
-    /// Any other format: through the SDK's Converter.
-    Convert(sdk::Converter),
-}
-
-impl Input {
-    fn new(format: sdk::AudioFormat, device: sdk::AudioFormat) -> PyResult<Input> {
-        Ok(if format == device {
-            Input::Device {
-                tail: Vec::new(),
-                frame_bytes: 4 * usize::from(device.channels),
-            }
-        } else {
-            Input::Convert(sdk::Converter::new(format, device).map_err(to_py)?)
-        })
-    }
-}
-
-/// write()'s side of a microphone: held for a whole paced write, so it has its
-/// own lock, apart from the Device that stats and close() need at any moment.
-struct Writing {
-    /// Created by the first write, so a playout() can take the slot instead.
-    writer: Option<sdk::Writer>,
-    input: Input,
-}
-
-impl Writing {
-    fn convert_input(&mut self, data: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
-        let bytes = audio_bytes(data)?;
-        match &mut self.input {
-            Input::Convert(converter) => {
-                let mut converted = Vec::new();
-                converter.convert(&bytes, &mut converted);
-                Ok(f32_samples(&converted))
-            }
-            Input::Device { tail, frame_bytes }
-                if tail.is_empty() && bytes.len().is_multiple_of(*frame_bytes) =>
-            {
-                Ok(f32_samples(&bytes))
-            }
-            Input::Device { tail, frame_bytes } => {
-                tail.extend_from_slice(&bytes);
-                let whole = tail.len() / *frame_bytes * *frame_bytes;
-                let samples = f32_samples(&tail[..whole]);
-                tail.drain(..whole);
-                Ok(samples)
-            }
-        }
-    }
+    Playout(Arc<Slot<sdk::Playout>>),
+    Live(Arc<Slot<sdk::LiveWriter>>),
 }
 
 /// A virtual microphone: audio the app writes is what other apps record.
 ///
-/// Locks are always taken in this order, so no two calls wait on each other:
-/// `writing`, then `device`, then `handed`. Only `writing` is held while
-/// waiting for listeners.
+/// Other apps list it by `name` until it's closed. It runs at `rate` (44,100,
+/// 48,000 or 96,000) with `channels` (1 to 8: mono, stereo, quad, 5.1 or 7.1
+/// layouts), fixed while it lives. `format` is what write() takes (32-bit float
+/// at the microphone's rate and channels when left out). With `strict=True`,
+/// lost audio raises AudioLost instead of logging a warning.
+// Locks are always taken in this order, so no two calls wait on each other:
+// `writing`, then `device`, then `handed`. Only `writing` is held while
+// waiting for listeners.
 #[pyclass(module = "pattie")]
 pub(crate) struct Microphone {
     id: u32,

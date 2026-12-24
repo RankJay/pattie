@@ -4,17 +4,19 @@
 //! ```text
 //! pattie-cli mic <name> [--tone <hz>] [--rate <hz>] [--channels <n>]
 //! pattie-cli speaker <name> [--rate <hz>] [--channels <n>]
-//! pattie-cli measure mic|speaker <name> [--seconds <n>] [--rate <hz>] [--channels <n>]
+//! pattie-cli measure mic|speaker|frames <name> [--seconds <n>] [--rate <hz>] [--channels <n>]
 //! pattie-cli measure drift <name> [--seconds <n>] [--ppm <p>] [--uncorrected]
 //! pattie-cli measure cable <render endpoint> <capture endpoint> [--seconds <n>]
 //! pattie-cli install <package folder or pattie.inf>      (as administrator)
 //! pattie-cli uninstall                                   (as administrator)
 //! ```
 //!
-//! install and uninstall exit with 0 when done, 3010 when Windows finishes at the
-//! next restart (an app holds a Device: ADR 0024), and 1 on failure.
+//! Exit codes: 0 done, 1 failed, 2 a mistake on the command line (nothing ran), and
+//! from install and uninstall 3010 when Windows finishes at the next restart (an app
+//! holds a Device: ADR 0024).
 //!
 //! Press Enter to stop: the Device is dropped and its endpoint should disappear.
+//! `pattie-cli help` (args/help.rs) says what each command and option does.
 
 use std::process::ExitCode;
 
@@ -22,16 +24,50 @@ mod args;
 #[cfg_attr(not(windows), allow(dead_code))] // used by `measure`, which is Windows-only
 mod clicks;
 mod commands;
+mod create_error;
+#[cfg_attr(not(windows), allow(dead_code))] // used by `measure frames`, which is Windows-only
+mod frame_check;
 mod gap_meter;
 mod health;
 mod pick_endpoint;
+mod say;
 
 use args::{Command, DeviceFormat};
+use say::{complain, say};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = args::parse(&args).and_then(|command| match command {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut words = Vec::new();
+    for arg in &args {
+        let Some(word) = arg.to_str() else {
+            return fail(WRONG_USAGE, &format!("{arg:?} isn't valid Unicode"));
+        };
+        words.push(word);
+    }
+    let command = match args::parse(&words) {
+        Ok(command) => command,
+        Err(mistake) => return fail(WRONG_USAGE, &mistake),
+    };
+    match run(command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => fail(ExitCode::FAILURE, &message),
+    }
+}
+
+/// A mistake on the command line: nothing ran. Apart from 1, a command that failed.
+const WRONG_USAGE: u8 = 2;
+
+fn fail(code: impl Into<ExitCode>, message: &str) -> ExitCode {
+    complain(message);
+    code.into()
+}
+
+fn run(command: Command) -> Result<(), String> {
+    match command {
+        Command::Show { text } => {
+            say(&text);
+            Ok(())
+        }
         Command::Mic { name, hz, format } => commands::mic::run_mic(name, hz, format),
         Command::Speaker { name, format } => commands::speaker::run_speaker(name, format),
         Command::Measure {
@@ -53,19 +89,12 @@ fn main() -> ExitCode {
         } => run_cable(render, capture, seconds),
         Command::Install { package } => {
             finish_setup(pattie_install::install(package, &mut |line| {
-                println!("{line}")
+                say(line);
             }))
         }
-        Command::Uninstall => {
-            finish_setup(pattie_install::uninstall(&mut |line| println!("{line}")))
-        }
-    });
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::FAILURE
-        }
+        Command::Uninstall => finish_setup(pattie_install::uninstall(&mut |line| {
+            say(line);
+        })),
     }
 }
 

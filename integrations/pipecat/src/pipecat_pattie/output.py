@@ -57,7 +57,8 @@ class PattieOutputTransport(BaseOutputTransport):
         finally:
             # Close first: a write still in progress then returns within its
             # 100 ms piece, so the writer thread can end. Off the event loop, as
-            # both wait for that write; on it, Ctrl+C couldn't get through.
+            # both wait for that write; on it, Ctrl+C couldn't get through. On a
+            # thread of its own: the app's default pool may be busy.
             executor, self._executor = self._executor, None
 
             def close() -> None:
@@ -65,7 +66,11 @@ class PattieOutputTransport(BaseOutputTransport):
                 if executor is not None:
                     executor.shutdown(wait=True)
 
-            await asyncio.to_thread(close)
+            closer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pattie-close")
+            try:
+                await asyncio.get_running_loop().run_in_executor(closer, close)
+            finally:
+                closer.shutdown(wait=False)
 
     async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
         """Writes the chunk at the pace listeners take it (``Microphone.write``

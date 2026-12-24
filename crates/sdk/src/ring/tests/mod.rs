@@ -88,6 +88,16 @@ fn a_write_in_place_fills_both_runs_in_order_and_counts_what_does_not_fit() {
 }
 
 #[test]
+fn a_write_in_place_that_doesnt_wrap_is_handed_one_run() {
+    let ring = RingMemory::new(64).unwrap();
+    let mut runs = Vec::new();
+
+    ring.write_in_place(10, |run| runs.push(run.len()));
+
+    assert_eq!(runs, [10], "no empty second run");
+}
+
+#[test]
 fn a_full_microphone_ring_drops_and_counts_the_rest() {
     let ring = RingMemory::new(64).unwrap();
 

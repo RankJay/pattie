@@ -10,6 +10,12 @@ never waits on a stuck call. To give up after a while, use ``asyncio.timeout``::
         await mic.write(audio)
         async with asyncio.timeout(5):
             await mic.wait_for_playout()
+
+Making a Device is a plain call, and the event loop stands still until the system
+has made it: milliseconds, or up to 2 s when PipeWire is busy. In an app that is
+already streaming, make it in a thread::
+
+    mic = await asyncio.to_thread(AsyncMicrophone, "Agent Mic")
 """
 
 from pattie.aio.microphone import AsyncMicrophone

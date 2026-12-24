@@ -1,5 +1,6 @@
 // Playout: a Microphone as a voice agent's output (barge-in).
 
+import { checkType } from './arguments.js';
 import { type AudioData, audioBytes } from './bytes.js';
 import type { Encoding } from './format.js';
 import { call, cancellable, type Native, type WaitOptions } from './native.js';
@@ -41,7 +42,9 @@ export class Playout implements Disposable {
      */
     push(data: AudioData, options: { reply?: string } = {}): number {
         const bytes = audioBytes(data, this.#encoding);
-        return call(() => this.#native.push(bytes, options.reply));
+        const { reply } = options;
+        if (reply != null) checkType('reply', reply, 'string');
+        return call(() => this.#native.push(bytes, reply));
     }
 
     /**

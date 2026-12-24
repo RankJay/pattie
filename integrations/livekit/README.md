@@ -6,6 +6,8 @@ microphone and speaker. Zoom, Teams, Meet, Discord and OBS list them as ordinary
 and no LiveKit server or room needed.
 
 ```python
+import asyncio
+
 from livekit.agents import Agent, AgentSession
 from livekit.agents.utils import http_context
 from livekit.plugins import pattie
@@ -13,7 +15,10 @@ from livekit.plugins import pattie
 async with http_context.open(), pattie.DeviceIO() as io:
     session = AgentSession(vad=..., stt=..., llm=..., tts=...)  # any LiveKit plugins
     io.attach(session)  # the session's audio is now Agent Speaker in, Agent Mic out
+    ended = asyncio.Event()
+    session.on("close", lambda _: ended.set())
     await session.start(Agent(instructions="..."))
+    await ended.wait()  # start() returns at once; leaving the block closes the devices
 ```
 
 `http_context.open()` is LiveKit's own: outside a LiveKit job (no server, no room), model

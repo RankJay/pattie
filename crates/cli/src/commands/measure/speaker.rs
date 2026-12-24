@@ -2,10 +2,32 @@
 
 use super::*;
 
-/// Now, in 100 ns units on the performance counter (WASAPI's QPC timestamps use the same).
-/// How long ago `at` was, in 100 ns units.
-fn hns_since(at: Instant) -> u64 {
-    u64::try_from(at.elapsed().as_nanos() / 100).unwrap_or(u64::MAX)
+/// A new Speaker, its reader, and the endpoint apps play to.
+pub(super) fn open_speaker(
+    name: &str,
+    format: DeviceFormat,
+) -> Result<(Device, Reader, SendDevice), String> {
+    let speaker = Device::builder()
+        .name(name)
+        .kind(Kind::Speaker)
+        .format(format.rate, format.channels)
+        .create()
+        .map_err(|e| create_error("the speaker", e))?;
+    let rx = speaker.reader().map_err(|e| e.to_string())?;
+    let endpoint = find_endpoint(eRender, name, Kind::Speaker, format)?;
+    Ok((speaker, rx, SendDevice(endpoint)))
+}
+
+/// Now, just after a read, and when that read's first frame plays by the
+/// device's clock (ADR 0022): when the driver took it from Windows, not when
+/// this loop got to it.
+pub(super) fn read_times(timed: &TimedRead) -> (u64, Option<u64>) {
+    let read_at = now_hns();
+    let first_hns = timed.first_at.map(|at| {
+        let ago = u64::try_from(at.elapsed().as_nanos() / 100).unwrap_or(u64::MAX);
+        read_at.saturating_sub(ago)
+    });
+    (read_at, first_hns)
 }
 
 pub(super) fn measure_speaker(
@@ -13,20 +35,12 @@ pub(super) fn measure_speaker(
     duration: Duration,
     format: DeviceFormat,
 ) -> Result<(Run, pattie::Stats, pattie::Stats), String> {
-    let speaker = Device::builder()
-        .name(name)
-        .kind(Kind::Speaker)
-        .format(format.rate, format.channels)
-        .create()
-        .map_err(|e| format!("couldn't create the speaker: {e}"))?;
-    let mut rx = speaker.reader().map_err(|e| e.to_string())?;
-    let endpoint = find_endpoint(eRender, name, Kind::Speaker, format)?;
+    let (speaker, mut rx, endpoint) = open_speaker(name, format)?;
     let stop = Arc::new(AtomicBool::new(false));
     let run = Arc::new(Mutex::new(Run::default()));
 
     let render = {
         let (stop, run) = (stop.clone(), run.clone());
-        let endpoint = SendDevice(endpoint);
         thread::spawn(move || render_clicks(endpoint, &stop, &run))
     };
 
@@ -50,12 +64,7 @@ pub(super) fn measure_speaker(
             .read_timed(&mut buffer, start + duration)
             .map_err(|e| e.to_string())?;
         meter.tick();
-        let read_at = now_hns();
-        // Each frame's playback time from the device's clock (ADR 0022): when
-        // the driver took it from Windows, not when this loop got to it.
-        let first_hns = timed
-            .first_at
-            .map(|at| read_at.saturating_sub(hns_since(at)));
+        let (read_at, first_hns) = read_times(&timed);
         let mut run = run.lock().unwrap();
         let first_channel = buffer[..timed.frames * channels].iter().step_by(channels);
         for (frame, &sample) in first_channel.enumerate() {

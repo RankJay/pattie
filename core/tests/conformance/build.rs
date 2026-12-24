@@ -45,6 +45,7 @@ fn main() {
         .header(probe.join("abi_probe.h").to_string_lossy())
         .clang_arg(format!("-I{}", include.display()))
         .allowlist_item("(pattie|PATTIE)_.*")
+        .derive_partialeq(true) // tests compare whole decisions (pattie_packet_pass)
         .rust_edition(bindgen::RustEdition::Edition2024)
         .generate()
         .expect("generate bindings for the driver core")

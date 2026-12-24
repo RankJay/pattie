@@ -22,30 +22,28 @@ fn measure_runs_60_seconds_unless_told_otherwise() {
             format: DeviceFormat::default(),
         })
     );
+    assert_eq!(
+        parse(&["measure", "frames", "S"]),
+        Ok(Command::Measure {
+            direction: "frames",
+            name: "S",
+            seconds: 60,
+            format: DeviceFormat::default(),
+        })
+    );
 }
 
 #[test]
-fn measure_rejects_bad_directions_values_and_options() {
-    assert_eq!(
-        parse(&["measure", "loopback", "X"]),
-        Err("measure needs `mic` or `speaker`".to_string())
-    );
+fn measure_rejects_bad_values_and_options() {
     for value in ["0", "86401", "soon"] {
         let error = parse(&["measure", "mic", "X", "--seconds", value]).unwrap_err();
         assert_eq!(error, "--seconds needs a whole number from 1 to 86400");
     }
     // The lead is the Backend's now (`Writer::write_paced`), not an option.
+    let error = parse(&["measure", "mic", "X", "--lead-ms", "20"]).unwrap_err();
     assert_eq!(
-        parse(&["measure", "mic", "X", "--lead-ms", "20"]),
-        Err(USAGE.to_string())
-    );
-    assert_eq!(
-        parse(&["measure", "mic", "X", "--seconds"]).unwrap_err(),
-        "--seconds needs a whole number from 1 to 86400"
-    );
-    assert_eq!(
-        parse(&["measure", "mic", "X", "--fast", "1"]),
-        Err(USAGE.to_string())
+        error,
+        "measure mic has no option `--lead-ms`; it takes --seconds, --rate, --channels"
     );
 }
 
@@ -109,10 +107,9 @@ fn measure_cable_takes_a_render_and_a_capture_endpoint() {
 }
 
 #[test]
-fn measure_cable_needs_both_endpoints_and_takes_no_format() {
-    assert_eq!(parse(&["measure", "cable", "In"]), Err(USAGE.to_string()));
+fn measure_cable_takes_no_format() {
     assert_eq!(
         parse(&["measure", "cable", "In", "Out", "--rate", "44100"]),
-        Err(USAGE.to_string())
+        Err("measure cable has no option `--rate`; it takes --seconds".to_string())
     );
 }

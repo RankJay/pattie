@@ -32,8 +32,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('setup', 'status', 'start', 'stop', 'reboot', 'snapshots', 'snapshot', 'revert',
-        'push', 'pull', 'run', 'screenshot', 'wait')]
+    [ValidateSet('setup', 'status', 'start', 'stop', 'reboot', 'pause', 'unpause', 'snapshots',
+        'snapshot', 'revert', 'push', 'pull', 'run', 'screenshot', 'wait')]
     [string]$Command,
     [Parameter(Position = 1)][string]$Arg1,
     [Parameter(Position = 2)][string]$Arg2,
@@ -119,6 +119,9 @@ switch ($Command) {
         Wait-Guest
         'guest ready'
     }
+    # The guest stands still and is told nothing; on unpause its clock jumps ahead (section I, step 2).
+    'pause' { Invoke-VmRun -VmArgs @('pause', $Vmx) | Out-Null; 'paused' }
+    'unpause' { Invoke-VmRun -VmArgs @('unpause', $Vmx) | Out-Null; 'running again' }
     'wait' { Wait-Guest -Seconds $(if ($Arg1) { [int]$Arg1 } else { 300 }); 'guest ready' }
     'snapshots' { Invoke-VmRun -VmArgs @('listSnapshots', $Vmx) }
     'snapshot' {

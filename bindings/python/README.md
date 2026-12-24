@@ -38,6 +38,9 @@ With asyncio, use `pattie.aio`. Waiting happens in a worker thread, so the
 event loop keeps running, and a call can be cancelled:
 
 ```python
+import asyncio
+
+import pattie
 from pattie.aio import AsyncMicrophone
 
 async with AsyncMicrophone("Agent Mic", format=pattie.AudioFormat(24_000, "pcm16")) as mic:

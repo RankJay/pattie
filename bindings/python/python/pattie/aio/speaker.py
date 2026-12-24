@@ -34,22 +34,27 @@ class AsyncSpeaker:
 
     @property
     def id(self) -> int:
+        """See ``Speaker.id``."""
         return self._speaker.id
 
     @property
     def rate(self) -> int:
+        """See ``Speaker.rate``."""
         return self._speaker.rate
 
     @property
     def channels(self) -> int:
+        """See ``Speaker.channels``."""
         return self._speaker.channels
 
     @property
     def closed(self) -> bool:
+        """See ``Speaker.closed``."""
         return self._speaker.closed
 
     @property
     def stats(self) -> Stats:
+        """See ``Speaker.stats``. Never waits."""
         return self._speaker.stats
 
     async def read(self) -> bytes:

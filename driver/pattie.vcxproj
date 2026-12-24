@@ -88,6 +88,7 @@
     <ClCompile Include="..\core\src\commands.c" />
     <ClCompile Include="..\core\src\ring.c" />
     <ClCompile Include="..\core\src\clock.c" />
+    <ClCompile Include="..\core\src\packets.c" />
     <ClCompile Include="..\core\src\pcm16.c" />
   </ItemGroup>
 

@@ -176,23 +176,28 @@ static uint32_t ring_runs(const pattie_ring *ring, uint64_t position, uint32_t c
 /*
  * Each copy moves whole frames: `count` frames are `count * channels` samples,
  * interleaved, in the caller's buffer and in the Ring alike. Each run is a plain
- * loop over contiguous samples, which compilers vectorize.
+ * loop over contiguous samples. The caller's buffer and the Ring never overlap
+ * (restrict) and the length is fixed on entry, so compilers make it a block copy.
  */
+static void copy_run(sample_bits *restrict to, const sample_bits *restrict from, size_t samples)
+{
+    for (size_t i = 0; i < samples; i++) {
+        to[i] = from[i];
+    }
+}
+
 void pattie_ring_read(pattie_ring *ring, float *dst, uint32_t count)
 {
     uint32_t n = ring_readable(ring, count);
+    size_t channels = ring->channels;
     size_t first;
-    size_t head = (size_t)ring_runs(ring, ring->read_frames, n, &first) * ring->channels;
+    size_t head = ring_runs(ring, ring->read_frames, n, &first) * channels;
     const sample_bits *frames = (const sample_bits *)ring->frames;
     sample_bits *out = (sample_bits *)dst;
 
-    for (size_t i = 0; i < head; i++) {
-        out[i] = frames[first + i];
-    }
-    for (size_t i = head; i < (size_t)n * ring->channels; i++) {
-        out[i] = frames[i - head];
-    }
-    for (size_t i = (size_t)n * ring->channels; i < (size_t)count * ring->channels; i++) {
+    copy_run(out, frames + first, head);
+    copy_run(out + head, frames, n * channels - head);
+    for (size_t i = n * channels; i < count * channels; i++) {
         out[i] = 0; /* the app fell behind: listeners hear silence */
     }
     ring_read_done(ring, n, count);
@@ -220,17 +225,14 @@ void pattie_ring_read_pcm16(pattie_ring *ring, int16_t *dst, uint32_t count)
 void pattie_ring_write(pattie_ring *ring, const float *src, uint32_t count)
 {
     uint32_t n = ring_writable(ring, count);
+    size_t channels = ring->channels;
     size_t first;
-    size_t head = (size_t)ring_runs(ring, ring->write_frames, n, &first) * ring->channels;
+    size_t head = ring_runs(ring, ring->write_frames, n, &first) * channels;
     sample_bits *frames = (sample_bits *)ring->frames;
     const sample_bits *in = (const sample_bits *)src;
 
-    for (size_t i = 0; i < head; i++) {
-        frames[first + i] = in[i];
-    }
-    for (size_t i = head; i < (size_t)n * ring->channels; i++) {
-        frames[i - head] = in[i];
-    }
+    copy_run(frames + first, in, head);
+    copy_run(frames, in + head, n * channels - head);
     ring_write_done(ring, n, count);
 }
 
@@ -246,6 +248,23 @@ void pattie_ring_write_pcm16(pattie_ring *ring, const int16_t *src, uint32_t cou
     }
     for (size_t i = head; i < (size_t)n * ring->channels; i++) {
         frames[i - head] = pattie_sample_from_pcm16(src[i]);
+    }
+    ring_write_done(ring, n, count);
+}
+
+void pattie_ring_write_silence(pattie_ring *ring, uint32_t count)
+{
+    uint32_t n = ring_writable(ring, count);
+    size_t channels = ring->channels;
+    size_t first;
+    size_t head = ring_runs(ring, ring->write_frames, n, &first) * channels;
+    sample_bits *frames = (sample_bits *)ring->frames;
+
+    for (size_t i = 0; i < head; i++) {
+        frames[first + i] = 0;
+    }
+    for (size_t i = head; i < n * channels; i++) {
+        frames[i - head] = 0;
     }
     ring_write_done(ring, n, count);
 }

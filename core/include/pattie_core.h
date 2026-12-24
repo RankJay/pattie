@@ -141,6 +141,9 @@ void pattie_ring_read(pattie_ring *ring, float *dst, uint32_t count);
 /* Speaker direction: puts `count` frames from `src` into the Ring. */
 void pattie_ring_write(pattie_ring *ring, const float *src, uint32_t count);
 
+/* Speaker direction: puts `count` frames of silence into the Ring; same Overflow behaviour. */
+void pattie_ring_write_silence(pattie_ring *ring, uint32_t count);
+
 /*
  * After a pass (ADR 0022): publishes the driver's counter and `now_ns` as the
  * Ring's clock pair, on the driver's own line: the read position for a
@@ -213,5 +216,91 @@ uint64_t pattie_clock_ticks_for(uint64_t frames, uint64_t tick_hz, uint32_t samp
 bool pattie_clock_next_pass(uint64_t *start_ticks, uint64_t packets_done, uint32_t packet_frames,
                             uint32_t max_behind, uint64_t now_ticks, uint64_t tick_hz,
                             uint32_t sample_rate, uint64_t *due_ticks);
+
+/*
+ * Packets. A system side that streams in numbered packets (Windows) decides here when
+ * each pass fires and which packets it moves; the shell keeps the timer and the shared
+ * counters. Packet numbers start over (after 497 days at 10 ms): ordered by distance.
+ */
+typedef struct pattie_packet_shape {
+    uint32_t kind;        /* the Device's */
+    uint32_t count;       /* packets in the audio engine's buffer */
+    uint32_t frames;      /* in each packet */
+    uint32_t sample_rate;
+    uint64_t tick_hz;
+} pattie_packet_shape;
+
+/* The next pass, as pattie_packet_schedule decided it. */
+typedef struct pattie_packet_pass {
+    uint64_t due_ticks;   /* when its packet ends */
+    uint64_t wait_100ns;  /* from now until it fires; 0: at once */
+    bool stalled;         /* *start_ticks moved past a stall (pattie_clock_next_pass) */
+    bool late;            /* already due */
+    bool spaced;          /* fires after it is due, apart from the pass before */
+} pattie_packet_pass;
+
+/*
+ * When the pass completing packet `packets_done + 1` fires, on the schedule of
+ * pattie_clock_next_pass. `completed_ticks` is when the last pass completed its packet, 0
+ * if none has since the start: a Microphone's next pass comes at least half a packet later.
+ */
+pattie_packet_pass pattie_packet_schedule(const pattie_packet_shape *shape, uint64_t *start_ticks,
+                                          uint64_t packets_done, uint64_t completed_ticks,
+                                          uint64_t now_ticks);
+
+/*
+ * The start of a stream that goes on at `now_ticks` from the frame it was paused at, as if
+ * it had never paused: the packet the pause cut has only its remaining time to go.
+ */
+uint64_t pattie_packet_resume(const pattie_packet_shape *shape, uint64_t paused_frames,
+                              uint64_t now_ticks);
+
+/* The frame a stream stands at: where its clock is while it runs, else where it paused. */
+uint64_t pattie_packet_position(const pattie_packet_shape *shape, bool running,
+                                uint64_t start_ticks, uint64_t paused_frames, uint64_t now_ticks);
+
+/* The newest packet a Microphone's engine can read while `current` fills. */
+uint32_t pattie_packet_captured(uint32_t current);
+
+/* The time to publish after a pass (ADR 0022). A packet drained `ahead` packets early
+ * plays that much later: stamped then, "frame N played at T" keeps its meaning. */
+uint64_t pattie_packet_stamp_ns(const pattie_packet_shape *shape, uint32_t ahead,
+                                uint64_t now_ticks);
+
+/* What the engine's report that it has written a render packet means. */
+typedef enum pattie_packet_report {
+    PATTIE_PACKET_NEXT,      /* in time: it may be drained a packet early */
+    PATTIE_PACKET_PLAYING,   /* late, but written: still drained when it ends */
+    PATTIE_PACKET_ENDED,     /* too late: refused */
+    PATTIE_PACKET_TOO_EARLY, /* past the next one, whose buffer still plays: refused */
+} pattie_packet_report;
+
+/* Judges a report of `packet` while `current` plays. */
+pattie_packet_report pattie_packet_reported(uint32_t current, uint32_t packet);
+
+/*
+ * Whether the engine skipped render packet `packet`: the buffer still holds an older one,
+ * `written` by its last report. A stream that never reports (`reports`) is drained as it
+ * is, and so is one with a single packet, where all share the buffer.
+ */
+bool pattie_packet_missing(const pattie_packet_shape *shape, uint32_t packet, bool reports,
+                           uint32_t written);
+
+/*
+ * How many packets a Speaker's pass at `current` drains, in order, from `next_drain`: all
+ * up to the current one, which plays now, and the next one if the engine has already
+ * reported it (`written`, in that one's buffer): *early. With one packet, the next shares
+ * the current one's buffer: never early.
+ */
+uint32_t pattie_packet_drain_count(const pattie_packet_shape *shape, uint32_t next_drain,
+                                   uint32_t current, uint32_t written, bool *early);
+
+/*
+ * How long a Speaker's pass that fired at `fired_ticks` waits before it looks again, in
+ * 100 ns; 0: it goes on. It gives the engine up to half a packet to write the one after
+ * its own (`next_missing`). *held_since: when the waiting pass first fired, 0 if none waits.
+ */
+uint64_t pattie_packet_hold(const pattie_packet_shape *shape, bool next_missing,
+                            uint64_t fired_ticks, uint64_t *held_since);
 
 #endif /* PATTIE_CORE_H */

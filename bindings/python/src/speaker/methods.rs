@@ -4,13 +4,11 @@ use super::*;
 
 #[pymethods]
 impl Speaker {
-    /// Creates the speaker; other apps list it by `name` until it's closed. It
-    /// runs at `rate` with `channels`, as a Microphone does. `format` is what
-    /// read() returns (32-bit float at the speaker's rate and channels when left
-    /// out).
+    // The arguments are explained in the class's own doc: Python shows no other.
     #[new]
     #[pyo3(signature = (name, *, rate = 48_000, channels = 1, format = None, _backend = None))]
     fn new(
+        py: Python<'_>,
         name: &str,
         rate: u32,
         channels: u16,
@@ -19,12 +17,13 @@ impl Speaker {
     ) -> PyResult<Speaker> {
         let device_format = AudioFormat::device(rate, channels);
         let format = AudioFormat::or_device(format, device_format);
-        let device = create(name, sdk::Kind::Speaker, device_format, _backend)?;
+        // Before the Device, as for a microphone's.
         let output = if format == device_format {
             None
         } else {
             Some(sdk::Converter::new(device_format, format).map_err(to_py)?)
         };
+        let device = create(py, name, sdk::Kind::Speaker, device_format, _backend)?;
         let reader = device.reader().map_err(to_py)?;
         let read_frames = (rate / READS_PER_SECOND) as usize;
         Ok(Speaker {
@@ -40,6 +39,7 @@ impl Speaker {
         })
     }
 
+    /// The driver's ID for this Device.
     #[getter]
     fn id(&self) -> u32 {
         self.id
@@ -57,6 +57,7 @@ impl Speaker {
         self.device_format.channels
     }
 
+    /// Whether close() was called (or its `with` block left).
     #[getter]
     fn closed(&self, py: Python<'_>) -> bool {
         lock(py, &self.device).is_none()
@@ -114,7 +115,8 @@ impl Speaker {
         }
     }
 
-    /// Never waits for a read in progress, so a meter can read it at any time.
+    /// What was lost so far, and what's waiting (a Stats). Never waits for a read
+    /// in progress, so a meter can read it at any time.
     #[getter]
     fn stats(&self, py: Python<'_>) -> PyResult<Stats> {
         let device = lock(py, &self.device);
@@ -131,10 +133,11 @@ impl Speaker {
             device.stop_waits();
         }
         let mut reading = lock(py, &self.reading);
-        let mut device = lock(py, &self.device);
-        // The reader shares the Device; it goes once both do.
-        reading.reader = None;
-        device.take();
+        let device = lock(py, &self.device).take();
+        // The reader shares the Device; it goes once both do. Without the GIL,
+        // and with `reading` still held, as for a microphone's close().
+        let reader = reading.reader.take();
+        py.detach(|| drop((reader, device)));
     }
 
     fn __enter__(slf: Py<Self>) -> Py<Self> {
@@ -153,6 +156,7 @@ impl Speaker {
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {
-        format!("Speaker(id={}, closed={})", self.id, self.closed(py))
+        let closed = py_bool(self.closed(py));
+        format!("Speaker(id={}, closed={closed})", self.id)
     }
 }

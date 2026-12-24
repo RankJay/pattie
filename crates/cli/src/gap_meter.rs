@@ -37,6 +37,12 @@ impl GapMeter {
         self.last = Some(now);
     }
 
+    /// The next pass follows a wait that wasn't the app's (nobody was recording),
+    /// so the time up to it is no gap.
+    pub fn pause(&mut self) {
+        self.last = None;
+    }
+
     /// The longest gap between passes so far, and how many exceeded the limit.
     pub fn gaps(&self) -> (Duration, u64) {
         (self.longest_gap, self.gaps_over)
@@ -50,6 +56,17 @@ mod tests {
     #[test]
     fn the_first_pass_measures_no_gap() {
         let mut meter = GapMeter::new(Duration::from_millis(10));
+
+        meter.tick();
+
+        assert_eq!(meter.gaps(), (Duration::ZERO, 0));
+    }
+
+    #[test]
+    fn a_wait_for_someone_to_record_is_no_gap() {
+        let mut meter = GapMeter::new(Duration::ZERO);
+        meter.tick();
+        meter.pause();
 
         meter.tick();
 

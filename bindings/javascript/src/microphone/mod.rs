@@ -5,6 +5,7 @@
 //! and only on the Device's own thread.
 
 use super::*;
+use std::sync::atomic::AtomicUsize;
 
 mod loss;
 
@@ -75,6 +76,8 @@ struct Shared {
     watch: LossWatch,
     /// Set by `close()` first: a write in progress stops and says what it wrote.
     closing: AtomicBool,
+    /// How many `Asked` there are.
+    asked: AtomicUsize,
     writing: Mutex<Writing>,
     /// `None` once closed.
     device: Mutex<Option<sdk::Device>>,
@@ -85,11 +88,57 @@ struct Shared {
 
 /// What a microphone handed out in place of `write()`.
 enum Handed {
-    Playout(PlayoutSlot),
+    Playout(Arc<PlayoutSlot>),
     Live(LiveSlot),
 }
 
+/// A `write` or `waitForPlayout` as JavaScript sees it: from the call until its
+/// Promise resolves, so also before the Device's thread gets to it and after it
+/// is done there. Let go of in `settle`, on the JavaScript thread: else whether
+/// a call right after it is `ALREADY_TAKEN` would depend on the threads' timing.
+struct Asked {
+    shared: Arc<Shared>,
+    /// Whether the microphone was still open then. A call asked for before
+    /// `close()` ends with nothing done even when `close()` comes before the
+    /// Device's thread gets to it; one asked for after is `CLOSED`.
+    open: bool,
+}
+
+impl Asked {
+    fn now(shared: &Arc<Shared>) -> Asked {
+        shared.asked.fetch_add(1, Ordering::Relaxed);
+        Asked {
+            shared: shared.clone(),
+            open: !shared.closing.load(Ordering::Acquire),
+        }
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.shared.asked.fetch_sub(1, Ordering::Release);
+    }
+}
+
 impl Shared {
+    /// `writing`, for a call that never waits (it's on the JavaScript thread): a
+    /// write or a `waitForPlayout` in progress holds it until listeners have
+    /// taken everything, for good when nobody records.
+    fn writing_now(&self) -> Result<MutexGuard<'_, Writing>> {
+        if self.closing.load(Ordering::Acquire) {
+            return Err(closed());
+        }
+        if self.asked.load(Ordering::Acquire) > 0 {
+            return Err(coded(
+                "ALREADY_TAKEN",
+                "a write() or waitForPlayout() in progress has this microphone's writer: \
+                 await it first",
+            ));
+        }
+        // Free: only those calls lock it on another thread.
+        Ok(lock(&self.writing))
+    }
+
     /// The writer, created on first use; `CLOSED` once the microphone is.
     fn writer<'w>(&self, writing: &'w mut Writing) -> Result<&'w mut sdk::Writer> {
         let device = lock(&self.device);
@@ -107,9 +156,15 @@ impl Shared {
     }
 
     /// A paced write of `bytes`, on the Device's thread, until done, closed or
-    /// cancelled.
-    fn write(&self, bytes: &[u8], cancelled: &Cancelled) -> Result<Written> {
+    /// cancelled. `asked_open`: see `Asked`.
+    fn write(&self, bytes: &[u8], cancelled: &Cancelled, asked_open: bool) -> Result<Written> {
         let mut writing = lock(&self.writing);
+        if asked_open && self.closing.load(Ordering::Acquire) {
+            return Ok(Written {
+                frames: 0,
+                warning: None,
+            });
+        }
         let samples = writing.input.samples(bytes);
         let channels = self.channels;
         let frames = samples.len() / channels;
@@ -134,7 +189,7 @@ impl Shared {
 
     /// What fits now, without waiting; the rest is dropped as Overflow.
     fn write_nowait(&self, bytes: &[u8]) -> Result<Written> {
-        let mut writing = lock(&self.writing);
+        let mut writing = self.writing_now()?;
         let samples = writing.input.samples(bytes);
         let before = self.stats()?;
         let written = self.writer(&mut writing)?.write(&samples).map_err(to_js)?;
@@ -147,8 +202,11 @@ impl Shared {
 
     /// Waits until listeners have taken everything written, on the Device's
     /// thread: false if the microphone was closed first.
-    fn wait_for_playout(&self, cancelled: &Cancelled) -> Result<bool> {
+    fn wait_for_playout(&self, cancelled: &Cancelled, asked_open: bool) -> Result<bool> {
         let mut writing = lock(&self.writing);
+        if asked_open && self.closing.load(Ordering::Acquire) {
+            return Ok(false);
+        }
         let writer = self.writer(&mut writing)?;
         loop {
             if writer.wait_for_playout(piece_end()) {
@@ -191,6 +249,7 @@ impl Microphone {
                 format,
                 watch: LossWatch::new(strict),
                 closing: AtomicBool::new(false),
+                asked: AtomicUsize::new(0),
                 writing: Mutex::new(Writing {
                     writer: None,
                     input,
@@ -218,12 +277,15 @@ impl Microphone {
         cancel: Option<&Cancel>,
     ) -> Result<Object<'env>> {
         let bytes = data.to_vec();
-        let shared = self.shared.clone();
         let cancelled = Cancelled::of(cancel);
+        let asked = Asked::now(&self.shared);
         self.waits.promise(
             env,
-            move || shared.write(&bytes, &cancelled),
-            |_, written| Ok(written),
+            move || {
+                let written = asked.shared.write(&bytes, &cancelled, asked.open)?;
+                Ok((written, asked))
+            },
+            |_, (written, _asked)| Ok(written),
         )
     }
 
@@ -241,12 +303,15 @@ impl Microphone {
         env: &'env Env,
         cancel: Option<&Cancel>,
     ) -> Result<Object<'env>> {
-        let shared = self.shared.clone();
         let cancelled = Cancelled::of(cancel);
+        let asked = Asked::now(&self.shared);
         self.waits.promise(
             env,
-            move || shared.wait_for_playout(&cancelled),
-            |_, done| Ok(done),
+            move || {
+                let done = asked.shared.wait_for_playout(&cancelled, asked.open)?;
+                Ok((done, asked))
+            },
+            |_, (done, _asked)| Ok(done),
         )
     }
 
@@ -265,14 +330,14 @@ impl Microphone {
             Some(format) => format.sdk()?,
             None => self.shared.format,
         };
-        let writing = lock(&self.shared.writing);
+        let writing = self.shared.writing_now()?;
         let device = lock(&self.shared.device);
         let device = device.as_ref().ok_or_else(closed)?;
         if writing.writer.is_some() {
             return Err(to_js(sdk::Error::AlreadyTaken));
         }
         let playout = device.playout_from(format).map_err(to_js)?;
-        let slot: PlayoutSlot = Arc::new(Mutex::new(Some(Arc::new(playout))));
+        let slot = Arc::new(PlayoutSlot::new(playout));
         *lock(&self.shared.handed) = Some(Handed::Playout(slot.clone()));
         Ok(Playout::new(slot, self.waits.clone()))
     }
@@ -287,7 +352,7 @@ impl Microphone {
             Some(format) => format.sdk()?,
             None => self.shared.format,
         };
-        let writing = lock(&self.shared.writing);
+        let writing = self.shared.writing_now()?;
         let device = lock(&self.shared.device);
         let device = device.as_ref().ok_or_else(closed)?;
         if writing.writer.is_some() {
@@ -354,7 +419,7 @@ impl Microphone {
         let mut writing = lock(&self.shared.writing);
         let mut device = lock(&self.shared.device);
         match lock(&self.shared.handed).take() {
-            Some(Handed::Playout(slot)) => drop(lock(&slot).take()),
+            Some(Handed::Playout(slot)) => slot.close(),
             Some(Handed::Live(slot)) => drop(lock(&slot).take()),
             None => {}
         }

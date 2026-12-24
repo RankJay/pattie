@@ -32,6 +32,7 @@ impl Playout {
             shared: Arc::new(Shared {
                 inner,
                 state: Mutex::new(State::default()),
+                spare: Mutex::default(),
                 progress: Condvar::new(),
                 stop: AtomicBool::new(false),
             }),
@@ -145,22 +146,24 @@ impl Playout {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         converter.reset();
-        let mut state = self.shared.lock();
-        let discarded_frames = (state.queue.len() / self.shared.channels()) as u64;
-        let dropped = state.queue.clear();
-        let taken = self.shared.inner.ring.taken();
-        let replies = std::mem::take(&mut state.replies);
-        drop(state);
+        let (mut cut, taken) = self.shared.swap_all();
+        // Idle now: a `wait_idle` in progress ends here, not at the system's
+        // next pass, which may never come (nobody records).
+        self.shared.progress.notify_all();
         // The oldest reply not all taken; else the last, all heard.
-        let index = replies
+        let index = cut
+            .replies
             .iter()
             .position(|reply| !reply.played(taken))
-            .or(replies.len().checked_sub(1));
+            .or(cut.replies.len().checked_sub(1));
         let (reply, heard_frames) = index
-            .and_then(|i| replies.get(i))
-            .map_or((None, 0), |cut| (cut.key.clone(), cut.heard(taken)));
+            .and_then(|i| cut.replies.get(i))
+            .map_or((None, 0), |last| (last.key.clone(), last.heard(taken)));
+        let discarded_frames = (cut.queue.len() / self.shared.channels()) as u64;
         drop(converter);
-        drop(dropped); // freed with the locks let go
+        // Freed with the feeder's lock let go.
+        cut.queue.clear();
+        cut.replies.clear();
         Interrupted {
             reply,
             heard_frames,
@@ -184,8 +187,7 @@ impl Playout {
     /// Waits until everything pushed has been taken by the system: true then,
     /// false if `deadline` passed first. For "speak, then wait until it's heard".
     pub fn wait_idle(&self, deadline: Instant) -> bool {
-        // Freed here, on the app's thread, not kept until the next push.
-        drop(self.shared.lock().queue.take_spent());
+        self.shared.free_emptied(); // not kept until the next push
         let mut state = self.shared.lock();
         loop {
             self.shared.end_played_replies(&mut state);

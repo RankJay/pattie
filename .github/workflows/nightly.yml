@@ -98,10 +98,10 @@ jobs:
     # Windows, as configured: .cargo/mutants.toml excludes the Linux-only code,
     # which ci.yml tests on Linux.
     #
-    # All ~870 mutants take ~3 hours on a 20-core machine, far past one job. So
+    # All ~1,050 mutants take ~3 hours on a 20-core machine, far past one job. So
     # they're split round-robin into 14 shards, two a night (the slices), one
     # full pass a week: Monday runs shards 0 and 1, Sunday 12 and 13. Each job is
-    # ~62 mutants. The shard numbers are in the log, to rerun one locally:
+    # ~75 mutants. The shard numbers are in the log, to rerun one locally:
     # cargo mutants --shard K/14 --sharding round-robin
     strategy:
       fail-fast: false
@@ -117,7 +117,7 @@ jobs:
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants
       - uses: ./.github/actions/setup-libclang
@@ -159,7 +159,7 @@ jobs:
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install && rustup component add llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-llvm-cov
       - name: Install the Clang whose LLVM matches rustc's (needed by --include-ffi)
@@ -221,7 +221,6 @@ jobs:
           toolchain: stable
       - name: Rust toolchain (the version in rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: ./.github/actions/setup-libclang
       - name: Run it
         # Quoted: a plain YAML value can't end in a colon.
         run: "cargo test -p pattie --release --lib e2e::"

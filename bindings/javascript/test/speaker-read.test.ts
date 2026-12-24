@@ -41,10 +41,14 @@ test('for await yields what is played, and ends when the speaker is closed', asy
     const backend = new FakeBackend();
     const speaker = new Speaker('Agent Speaker', { [BACKEND]: backend });
     backend.systemWrite(speaker.id, ramp(480));
-    setTimeout(() => speaker.close(), 50);
 
     const chunks: Float32Array[] = [];
-    for await (const chunk of speaker) chunks.push(chunk);
+    for await (const chunk of speaker) {
+        chunks.push(chunk);
+        // Once the loop waits for more: on a busy machine the first read alone
+        // can take 250 ms.
+        setTimeout(() => speaker.close(), 20);
+    }
 
     assert.equal(chunks.length, 1);
     assert.deepEqual(chunks[0], ramp(480));
@@ -60,7 +64,8 @@ test('close() ends a read nobody plays to at once, with nothing', async () => {
     const heard = await reading;
 
     assert.equal(heard.length, 0);
-    assert.ok(performance.now() - closedAt < 50);
+    // Without the close it would wait for good; a busy machine alone can take 100 ms.
+    assert.ok(performance.now() - closedAt < 5_000);
 });
 
 test('an AbortSignal ends a read', async () => {

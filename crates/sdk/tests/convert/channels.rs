@@ -97,10 +97,11 @@ fn surround_mapping_between_different_layouts_is_refused() {
 
 #[test]
 fn each_of_six_channels_is_resampled_exactly_as_it_would_be_alone() {
-    let channel = |c: usize| -> Vec<f32> { sine(44_100, 300.0 + 100.0 * c as f64, 0.5) };
-    let interleaved: Vec<f32> = (0..channel(0).len())
-        .flat_map(|n| (0..6).map(move |c| (n, c)))
-        .map(|(n, c)| channel(c)[n])
+    // Made once: a sine per sample read would be billions of them.
+    let channels: [Vec<f32>; 6] =
+        std::array::from_fn(|c| sine(44_100, 300.0 + 100.0 * c as f64, 0.5));
+    let interleaved: Vec<f32> = (0..channels[0].len())
+        .flat_map(|n| channels.iter().map(move |channel| channel[n]))
         .collect();
 
     let out = f32_samples(&convert(
@@ -109,11 +110,11 @@ fn each_of_six_channels_is_resampled_exactly_as_it_would_be_alone() {
         &f32_bytes(&interleaved),
     ));
 
-    for c in 0..6 {
+    for (c, channel) in channels.iter().enumerate() {
         let alone = f32_samples(&convert(
             f32_format(44_100, 1),
             f32_format(96_000, 1),
-            &f32_bytes(&channel(c)),
+            &f32_bytes(channel),
         ));
         let mine: Vec<f32> = out.iter().skip(c).step_by(6).copied().collect();
         assert_eq!(mine, alone, "channel {c}");

@@ -3,10 +3,12 @@
 
 import array
 import asyncio
+import time
 from collections.abc import AsyncIterable
 
 from conftest import SystemPlay
 from livekit import rtc
+from livekit.agents import AgentSession
 from livekit.plugins import pattie as lk_pattie
 from pattie import _testing
 
@@ -59,3 +61,28 @@ async def test_while_nothing_plays_the_session_hears_silence(
     seconds = len(got) * 0.01
     assert 0.7 < seconds < 1.2, seconds
     assert not any(samples(got))
+
+
+async def test_muting_the_session_drops_what_the_meeting_plays_meanwhile(
+    backend: _testing.FakeBackend,
+) -> None:
+    io = lk_pattie.DeviceIO(_backend=backend)
+    session = AgentSession()
+    io.attach(session)
+    try:
+        await collect(io.input, 0.1)  # the session was listening
+        session.input.set_audio_enabled(False)
+        app = SystemPlay(backend, io.speaker.id, 0.5, seconds=0.3)
+        muted = await collect(io.input, 0.5)
+        app.join()
+        session.input.set_audio_enabled(True)
+        began = time.monotonic()
+        after = await collect(io.input, 0.3)
+        took = time.monotonic() - began
+    finally:
+        await io.aclose()
+
+    assert not muted, f"{len(muted)} frames reached a muted session"
+    # And no backlog of what was said meanwhile once it listens again: live, and quiet.
+    assert 0.1 < len(after) * 0.01 < took + 0.05, len(after)
+    assert not any(samples(after))

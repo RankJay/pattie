@@ -4,17 +4,13 @@ use super::*;
 
 #[pymethods]
 impl Microphone {
-    /// Creates the microphone; other apps list it by `name` until it's closed.
-    /// It runs at `rate` (44,100, 48,000 or 96,000) with `channels` (1 to 8:
-    /// mono, stereo, quad, 5.1 or 7.1 layouts), fixed while it lives. `format` is
-    /// what write() takes (32-bit float at the microphone's rate and channels when
-    /// left out). With `strict=True`, lost audio raises AudioLost instead of
-    /// logging a warning.
+    // The arguments are explained in the class's own doc: Python shows no other.
     #[new]
     #[pyo3(signature = (
         name, *, rate = 48_000, channels = 1, format = None, strict = false, _backend = None
     ))]
     fn new(
+        py: Python<'_>,
         name: &str,
         rate: u32,
         channels: u16,
@@ -24,8 +20,9 @@ impl Microphone {
     ) -> PyResult<Microphone> {
         let device_format = AudioFormat::device(rate, channels);
         let format = AudioFormat::or_device(format, device_format);
-        let device = create(name, sdk::Kind::Microphone, device_format, _backend)?;
+        // Before the Device: a format it can't take never shows apps a microphone.
         let input = Input::new(format, device_format)?;
+        let device = create(py, name, sdk::Kind::Microphone, device_format, _backend)?;
         Ok(Microphone {
             id: device.id(),
             format,
@@ -69,6 +66,7 @@ impl Microphone {
         self.device_format.channels
     }
 
+    /// Whether close() was called (or its `with` block left).
     #[getter]
     fn closed(&self, py: Python<'_>) -> bool {
         lock(py, &self.device).is_none()
@@ -87,7 +85,7 @@ impl Microphone {
     ) -> PyResult<usize> {
         let deadline = deadline(timeout)?;
         let mut writing = lock(py, &self.writing);
-        let samples = writing.convert_input(data)?;
+        let samples = writing.convert_input(py, data)?;
         let before = self.device_stats(py)?;
         let writer = self.writer(py, &mut writing)?;
         // Whole frames only: the input keeps a frame split across calls.
@@ -119,7 +117,7 @@ impl Microphone {
     /// many of the microphone's frames went in.
     fn write_nowait(&self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<usize> {
         let mut writing = lock(py, &self.writing);
-        let samples = writing.convert_input(data)?;
+        let samples = writing.convert_input(py, data)?;
         let before = self.device_stats(py)?;
         let written = self
             .writer(py, &mut writing)?
@@ -164,14 +162,15 @@ impl Microphone {
         Ok(self.played_frames(py)? * 1_000 / u64::from(self.device_format.rate))
     }
 
-    /// Never waits for a write in progress, so a meter can read it at any time.
+    /// What was lost so far, and what's waiting (a Stats). Never waits for a write
+    /// in progress, so a meter can read it at any time.
     #[getter]
     fn stats(&self, py: Python<'_>) -> PyResult<Stats> {
         Ok(self.device_stats(py)?.into())
     }
 
     /// The microphone as a voice agent's output: push() audio as fast as a model
-    /// sends it, interrupt() it the moment someone talks over it (ADR 0020).
+    /// sends it, interrupt() it the moment someone talks over it.
     /// It takes the microphone's one writer, so it can't be mixed with write().
     /// Closing the microphone closes it too.
     #[pyo3(signature = (format = None))]
@@ -184,9 +183,9 @@ impl Microphone {
         }
         let format = format.map_or(self.format, |format| format.sdk());
         let playout = device.playout_from(format).map_err(to_py)?;
-        let slot: PlayoutSlot = Arc::new(RwLock::new(Some(Arc::new(playout))));
+        let slot = Slot::new(playout);
         *lock(py, &self.handed) = Some(Handed::Playout(slot.clone()));
-        Ok(Playout { inner: slot })
+        Ok(Playout { slot })
     }
 
     /// The microphone as the input of a live source: audio relayed in real time
@@ -206,9 +205,9 @@ impl Microphone {
         }
         let format = format.map_or(self.format, |format| format.sdk());
         let live = device.live_writer(format).map_err(to_py)?;
-        let slot: LiveSlot = Arc::new(RwLock::new(Some(Arc::new(live))));
+        let slot = Slot::new(live);
         *lock(py, &self.handed) = Some(Handed::Live(slot.clone()));
-        Ok(LiveWriter { inner: slot })
+        Ok(LiveWriter { slot })
     }
 
     /// Where listeners had got to at the system's latest pass (a ClockPoint), or None
@@ -247,19 +246,20 @@ impl Microphone {
         // Losses held back from the last second's warnings, reported now. A
         // logging error here can't stop the close.
         let _ = self.watch.flush(py);
-        let mut device = lock(py, &self.device);
-        match lock(py, &self.handed).take() {
-            Some(Handed::Playout(slot)) => {
-                slot.write().unwrap_or_else(PoisonError::into_inner).take();
-            }
-            Some(Handed::Live(slot)) => {
-                slot.write().unwrap_or_else(PoisonError::into_inner).take();
-            }
-            None => {}
-        }
+        let device = lock(py, &self.device).take();
+        let handed = lock(py, &self.handed).take();
+        let writer = writing.writer.take();
         // The writer and the playout share the Device; it goes once all three do.
-        writing.writer = None;
-        device.take();
+        // The system can take a while over that: without the GIL, and with
+        // `writing` still held, so a second close() also returns once it's gone.
+        py.detach(|| {
+            match handed {
+                Some(Handed::Playout(slot)) => slot.close(),
+                Some(Handed::Live(slot)) => slot.close(),
+                None => {}
+            }
+            drop((writer, device));
+        });
     }
 
     fn __enter__(slf: Py<Self>) -> Py<Self> {
@@ -278,6 +278,7 @@ impl Microphone {
     }
 
     fn __repr__(&self, py: Python<'_>) -> String {
-        format!("Microphone(id={}, closed={})", self.id, self.closed(py))
+        let closed = py_bool(self.closed(py));
+        format!("Microphone(id={}, closed={closed})", self.id)
     }
 }

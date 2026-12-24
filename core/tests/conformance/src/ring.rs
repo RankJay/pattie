@@ -161,6 +161,12 @@ impl Ring {
         unsafe { pattie_ring_write_pcm16(&mut *self.view, src.as_ptr(), frames) };
     }
 
+    /// The driver sends `frames` of silence, as when the engine skipped a Speaker's packet.
+    pub fn system_write_silence(&mut self, frames: u32) {
+        // SAFETY: the view is attached and lives as long as `self`.
+        unsafe { pattie_ring_write_silence(&mut *self.view, frames) };
+    }
+
     /// After a Microphone pass: the driver publishes its read position at `ns`.
     pub fn system_publish_read_clock(&mut self, ns: u64) {
         // SAFETY: `view` was attached to `self.memory`, which lives as long as it.

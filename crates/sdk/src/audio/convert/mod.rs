@@ -7,6 +7,7 @@
 //! stream converted at once.
 
 use crate::audio::bessel::bessel_i0;
+use std::sync::Arc;
 
 mod codecs;
 mod converter;
@@ -39,8 +40,9 @@ struct Resampler {
     taps: usize,
     /// `up` branches of `taps` coefficients, each reversed: branch `p` weights
     /// input `i - k` with `filter[p * taps + taps - 1 - k]`, so the sum walks the
-    /// inputs oldest first.
-    filter: Vec<f32>,
+    /// inputs oldest first. Shared by a Converter's channels: at 44.1 to 48 kHz
+    /// it takes about a millisecond to work out.
+    filter: Arc<[f32]>,
     /// The inputs the next outputs need: always starts with the last `taps - 1`
     /// (silence before the stream started), then a call's new input.
     stretch: Vec<f32>,
@@ -59,6 +61,7 @@ impl Resampler {
         // Cutoff in cycles per sample of the upsampled stream (rate `from * up`).
         let cutoff = CUTOFF * 0.5 * f64::from(from.min(to)) / (f64::from(from) * up as f64);
         let center = (length - 1) as f64 / 2.0;
+        let peak = bessel_i0(KAISER_BETA);
         let prototype: Vec<f64> = (0..length)
             .map(|j| {
                 let x = j as f64 - center;
@@ -69,8 +72,7 @@ impl Resampler {
                     t.sin() / t
                 };
                 let edge = 2.0 * j as f64 / (length - 1) as f64 - 1.0;
-                let window = bessel_i0(KAISER_BETA * (1.0 - edge * edge).max(0.0).sqrt())
-                    / bessel_i0(KAISER_BETA);
+                let window = bessel_i0(KAISER_BETA * (1.0 - edge * edge).max(0.0).sqrt()) / peak;
                 2.0 * cutoff * sinc * window
             })
             .collect();
@@ -96,11 +98,30 @@ impl Resampler {
             up,
             down,
             taps,
-            filter,
+            filter: filter.into(),
             stretch: vec![0.0; taps - 1],
             at: taps - 1,
             branch: 0,
         }
+    }
+
+    /// Another channel's resampler, at the start of its stream.
+    fn another(&self) -> Resampler {
+        let mut another = Resampler {
+            filter: self.filter.clone(),
+            stretch: Vec::new(),
+            ..*self
+        };
+        another.restart();
+        another
+    }
+
+    /// Back to the start of a stream: silence before the first input.
+    fn restart(&mut self) {
+        self.stretch.clear();
+        self.stretch.resize(self.taps - 1, 0.0);
+        self.at = self.taps - 1;
+        self.branch = 0;
     }
 
     /// Appends to `output` the outputs `input` completes: every output whose

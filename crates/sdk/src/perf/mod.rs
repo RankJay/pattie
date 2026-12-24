@@ -13,8 +13,10 @@
 
 use std::time::Instant;
 
+mod calls;
 mod convert;
 mod fingerprints;
+mod lifecycle;
 mod playout;
 mod ring;
 
@@ -35,6 +37,25 @@ pub(super) fn report(name: &str, frames: u64, rate: u32, mut body: impl FnMut())
     let per_frame = best as f64 / frames as f64;
     let realtime = 1e9 / f64::from(rate) / per_frame;
     println!("{name:<46} {per_frame:>9.2} ns/frame  {realtime:>12.0}x realtime");
+}
+
+/// As `report`, for `calls` calls of one SDK function: nanoseconds per call, the
+/// median run and the best.
+pub(super) fn report_calls(name: &str, calls: u32, mut body: impl FnMut()) {
+    body();
+    let mut runs: Vec<f64> = (0..RUNS)
+        .map(|_| {
+            let start = Instant::now();
+            body();
+            start.elapsed().as_nanos() as f64 / f64::from(calls)
+        })
+        .collect();
+    runs.sort_by(f64::total_cmp);
+    println!(
+        "{name:<46} {:>11.1} ns/call  (best {:.1})",
+        runs[RUNS / 2],
+        runs[0]
+    );
 }
 
 pub(super) fn signal(samples: usize) -> Vec<f32> {

@@ -3,12 +3,17 @@
 use super::*;
 
 /// A stream's sample rate, encoding and channel count.
+///
+/// `encoding` is "f32" (32-bit float), "pcm16" (16-bit signed PCM) or "ulaw"
+/// (8-bit G.711 μ-law). Samples are little-endian; stereo is interleaved.
 #[pyclass(module = "pattie", frozen, eq, from_py_object)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AudioFormat {
+    /// Samples a second, per channel.
     #[pyo3(get)]
     pub(crate) rate: u32,
     pub(crate) encoding: sdk::Encoding,
+    /// Samples in a frame: 1 for mono, 2 for stereo, up to 8.
     #[pyo3(get)]
     pub(crate) channels: u16,
 }
@@ -51,9 +56,6 @@ impl AudioFormat {
 
 #[pymethods]
 impl AudioFormat {
-    /// `encoding` is "f32" (32-bit float), "pcm16" (16-bit signed PCM) or
-    /// "ulaw" (8-bit G.711 μ-law). Samples are little-endian; stereo is
-    /// interleaved.
     #[new]
     #[pyo3(signature = (rate, encoding = "f32", channels = 1))]
     fn new(rate: u32, encoding: &str, channels: u16) -> PyResult<AudioFormat> {
@@ -85,6 +87,7 @@ impl AudioFormat {
         channels: 1,
     };
 
+    /// How a sample is stored: "f32", "pcm16" or "ulaw".
     #[getter]
     fn encoding(&self) -> &'static str {
         self.encoding_name()

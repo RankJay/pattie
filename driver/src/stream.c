@@ -3,11 +3,10 @@
  *
  * The engine picks the packet count and size. A high-resolution timer fires once
  * per packet: it fills the current capture packet from the Ring, or drains render
- * packets into it (DrainRender: the current one if not yet drained, and the next
- * one as soon as the engine reports it written, a packet early), then tells ACX
- * the packet is complete. Each pass
- * is scheduled from absolute time with the core clock, so nothing drifts, and the
- * reported position also comes from the core clock (pattie_clock_*).
+ * packets into it, then tells ACX the packet is complete. The core decides when each
+ * pass fires, which packets it drains and whether it waits for one (pattie_packet_*),
+ * and gives the reported position (pattie_clock_*). Here are only the reads those
+ * decisions need, the timer, the copies and the counters for the trace.
  */
 #include "shell.h"
 
@@ -18,26 +17,26 @@ typedef struct _STREAM_CONTEXT {
     CIRCUIT_DEVICE_CONTEXT *Device;
     WDFTIMER Timer;
     PVOID Packets[MAX_PACKETS];
-    ULONG PacketCount;
-    ULONG PacketSize;               /* bytes */
-    ULONG BytesPerFrame;            /* from the stream's format */
-    ULONG SampleRate; /* the Device's, which the stream's format matches (ADR 0023) */
+    pattie_packet_shape Shape; /* count and frames are 0 until the packets are allocated */
+    ULONG PacketSize;          /* bytes */
+    ULONG BytesPerFrame;       /* from the stream's format */
     BOOLEAN Pcm16; /* 16-bit PCM, converted in the copy; else float, copied (ADR 0005) */
     ULONG FirstPacketOffset;
-    ULONGLONG TickHz;
     volatile BOOLEAN Running; /* cleared before the timer stops: passes only re-arm while set */
-    ULONGLONG RunStartTicks; /* QPC when the stream last started running; moved past a stall */
-    ULONGLONG RunStartFrames; /* position then */
-    ULONGLONG PausedFrames; /* position while not running */
-    ULONGLONG PacketsSinceRun;
+    /* QPC of position 0, as if the stream had never paused: moved past pauses and stalls. */
+    volatile ULONGLONG StartTicks;
+    volatile ULONGLONG PausedFrames; /* position while not running */
+    ULONGLONG PacketsDone; /* since position 0 */
     volatile LONG CurrentPacket;
     /*
-     * Render only. The highest packet the engine has reported written
-     * (SetRenderPacket), plus one; 0 before any. And the next packet to drain
-     * into the Ring: each is drained once, in order. Both start over with
-     * CurrentPacket (ReleaseHardware).
+     * Render only. The packet each buffer holds, by the engine's reports
+     * (SetRenderPacket), and whether it has reported any: a stream that never does
+     * is drained as it is. And the next packet to drain into the Ring: each is
+     * drained once, in order. All start over with CurrentPacket (ReleaseHardware),
+     * at packet 0, which the engine writes before the stream runs.
      */
-    volatile LONG RenderedPackets;
+    volatile LONG WrittenPacket[MAX_PACKETS];
+    volatile LONG Reports;
     ULONG NextDrain;
     volatile LONG64 LastPacketStart;
     volatile LONG64 CurrentPacketStart;
@@ -47,6 +46,7 @@ typedef struct _STREAM_CONTEXT {
      * is stopped and waited for.
      */
     ULONGLONG DueTicks; /* when the armed pass should fire */
+    ULONGLONG HeldSince; /* render: when the waiting pass first fired; 0 if none waits */
     ULONGLONG Passes;
     ULONGLONG LatePasses; /* armed when already due: the timer fell behind */
     ULONGLONG Stalls; /* so far behind the schedule skipped ahead (pattie_clock_next_pass) */
@@ -54,6 +54,9 @@ typedef struct _STREAM_CONTEXT {
     ULONGLONG TotalLatenessTicks;
     ULONGLONG EarlyPasses; /* render: drained the next packet a packet early */
     ULONGLONG OnTimePasses; /* render: the next one wasn't reported written yet */
+    ULONGLONG SpacedPasses; /* capture: kept apart from the one before */
+    ULONGLONG HeldPasses; /* render: waited for the next one to be written */
+    ULONGLONG MissingPackets; /* render: never written by the engine, sent as silence */
 } STREAM_CONTEXT;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(STREAM_CONTEXT, StreamContext)
 
@@ -83,7 +86,7 @@ static ULONGLONG Now(void)
 /* Ticks as microseconds, with the core clock's overflow-safe conversion. */
 static ULONGLONG TicksToUs(const STREAM_CONTEXT *StreamCtx, ULONGLONG Ticks)
 {
-    return pattie_clock_frames(0, Ticks, StreamCtx->TickHz, 1000000u);
+    return pattie_clock_frames(0, Ticks, StreamCtx->Shape.tick_hz, 1000000u);
 }
 
 /*
@@ -113,137 +116,173 @@ static VOID TraceStreamStopped(const STREAM_CONTEXT *StreamCtx, const char *Reas
         TraceLoggingUInt64(gapFrames, "RingGapFrames"),
         TraceLoggingUInt64(overflowFrames, "RingOverflowFrames"),
         TraceLoggingUInt64(StreamCtx->EarlyPasses, "EarlyRenderPasses"),
-        TraceLoggingUInt64(StreamCtx->OnTimePasses, "OnTimeRenderPasses"));
-}
-
-static ULONGLONG Position(const STREAM_CONTEXT *StreamCtx)
-{
-    if (!StreamCtx->Running) {
-        return StreamCtx->PausedFrames;
-    }
-    return StreamCtx->RunStartFrames + pattie_clock_frames(StreamCtx->RunStartTicks, Now(),
-                                                           StreamCtx->TickHz,
-                                                           StreamCtx->SampleRate);
+        TraceLoggingUInt64(StreamCtx->OnTimePasses, "OnTimeRenderPasses"),
+        TraceLoggingUInt64(StreamCtx->SpacedPasses, "SpacedCapturePasses"),
+        TraceLoggingUInt64(StreamCtx->HeldPasses, "HeldRenderPasses"),
+        TraceLoggingUInt64(StreamCtx->MissingPackets, "MissingRenderPackets"));
 }
 
 /*
- * Arms the timer for the end of the next packet, measured from when the stream
- * started running. A pass or two behind fires at once to catch up; after a stall
- * (more passes behind than the engine's buffer holds) the core moves the start
- * forward instead, so a sleep or a suspended VM doesn't set off a burst of
- * passes, one per missed packet (as Microsoft's ACX stream engine does).
+ * The position, and the time `At` it holds for: one clock reading for both. The
+ * start is read before the clock, because a pass may move it past a stall at any
+ * moment, and a start later than `At` would make the position enormous.
  */
-static VOID ScheduleNextPass(STREAM_CONTEXT *StreamCtx)
+static ULONGLONG Position(const STREAM_CONTEXT *StreamCtx, ULONGLONG *At)
 {
-    uint64_t start = StreamCtx->RunStartTicks;
-    uint64_t due = 0;
-    ULONGLONG now = Now();
-    LONGLONG wait = -1; /* due already: fire as soon as possible */
+    BOOLEAN running = StreamCtx->Running;
+    ULONGLONG start = StreamCtx->StartTicks;
 
-    if (pattie_clock_next_pass(
-            &start, StreamCtx->PacketsSinceRun, StreamCtx->PacketSize / StreamCtx->BytesPerFrame,
-            StreamCtx->PacketCount, now, StreamCtx->TickHz, StreamCtx->SampleRate, &due)) {
-        StreamCtx->RunStartTicks = start;
-        StreamCtx->Stalls++;
-    }
-    StreamCtx->DueTicks = due;
-    if (due <= now) {
-        StreamCtx->LatePasses++;
-    } else {
-        /* Timer waits are in 100 ns units: the core clock converts ticks at 10 MHz. */
-        wait = -(LONGLONG)pattie_clock_frames(now, due, StreamCtx->TickHz, 10000000u);
-        if (wait == 0) {
-            wait = -1;
-        }
-    }
-    (void)WdfTimerStart(StreamCtx->Timer, wait);
+    *At = Now();
+    return pattie_packet_position(&StreamCtx->Shape, running, start, StreamCtx->PausedFrames, *At);
 }
 
-/* Copies render packet `Packet` (its number, not its index) into the Ring. */
-static VOID DrainRenderPacket(STREAM_CONTEXT *StreamCtx, ULONG Packet, uint32_t Frames)
+/* Arms the timer for the next pass (pattie_packet_schedule). `CompletedAt`: when the last pass
+ * completed its packet, 0 if none has since Run. */
+static VOID ScheduleNextPass(STREAM_CONTEXT *StreamCtx, ULONGLONG CompletedAt)
 {
-    ULONG index = Packet % StreamCtx->PacketCount;
+    uint64_t start = StreamCtx->StartTicks;
+    pattie_packet_pass pass = pattie_packet_schedule(&StreamCtx->Shape, &start,
+                                                     StreamCtx->PacketsDone, CompletedAt, Now());
+
+    if (pass.stalled) {
+        StreamCtx->StartTicks = start;
+        StreamCtx->Stalls++;
+    }
+    StreamCtx->DueTicks = pass.due_ticks;
+    if (pass.late) {
+        StreamCtx->LatePasses++;
+    }
+    if (pass.spaced) {
+        StreamCtx->SpacedPasses++;
+    }
+    /* Negative: from now. -1: as soon as possible. */
+    (void)WdfTimerStart(StreamCtx->Timer, pass.wait_100ns == 0 ? -1 : -(LONGLONG)pass.wait_100ns);
+}
+
+/* The packet last reported written into render packet `Packet`'s buffer. */
+static ULONG WrittenInto(STREAM_CONTEXT *StreamCtx, ULONG Packet)
+{
+    return (ULONG)InterlockedCompareExchange(&StreamCtx->WrittenPacket[Packet % MAX_PACKETS], 0, 0);
+}
+
+/* Whether the engine skipped render packet `Packet` (pattie_packet_missing). */
+static BOOLEAN PacketMissing(STREAM_CONTEXT *StreamCtx, ULONG Packet)
+{
+    /* In this order: SetRenderPacket stores the packet first, then that there are reports. */
+    bool reports = InterlockedCompareExchange(&StreamCtx->Reports, 0, 0) != 0;
+    ULONG written = WrittenInto(StreamCtx, Packet);
+
+    return pattie_packet_missing(&StreamCtx->Shape, Packet, reports, written);
+}
+
+/*
+ * Copies render packet `Packet` (its number, not its index) into the Ring, or as
+ * much silence if the engine skipped it: the app must not hear old audio again.
+ */
+static VOID DrainRenderPacket(STREAM_CONTEXT *StreamCtx, ULONG Packet)
+{
+    ULONG index = Packet % StreamCtx->Shape.count;
+    uint32_t frames = StreamCtx->Shape.frames;
     const UCHAR *packet =
         (const UCHAR *)StreamCtx->Packets[index] + (index == 0 ? StreamCtx->FirstPacketOffset : 0);
 
-    if (StreamCtx->Pcm16) {
-        pattie_ring_write_pcm16(StreamCtx->Device->Ring, (const int16_t *)packet, Frames);
+    if (PacketMissing(StreamCtx, Packet)) {
+        StreamCtx->MissingPackets++;
+        pattie_ring_write_silence(StreamCtx->Device->Ring, frames);
+    } else if (StreamCtx->Pcm16) {
+        pattie_ring_write_pcm16(StreamCtx->Device->Ring, (const int16_t *)packet, frames);
     } else {
-        pattie_ring_write(StreamCtx->Device->Ring, (const float *)packet, Frames);
+        pattie_ring_write(StreamCtx->Device->Ring, (const float *)packet, frames);
     }
 }
 
 /*
- * A Speaker's pass at packet `Current`: drains, in order, each packet not yet
- * drained up to the current one (it plays now, by the engine's position) and the
- * next one if the engine has already reported it written (SetRenderPacket), which
- * it does just after the previous pass: that packet then reaches the app a packet
- * (10 ms) sooner than its turn. The engine writes a packet's buffer only before
- * reporting it and after it completes, so a reported packet is whole and stays so
- * until then. With one packet, the next shares the current one's buffer: never
- * early. Returns how many packets past the current one the Ring now holds (0 or 1).
+ * A Speaker's pass at packet `Current`: drains what is due (pattie_packet_drain_count).
+ * Returns how many packets past the current one the Ring now holds (0 or 1).
  */
-static ULONG DrainRender(STREAM_CONTEXT *StreamCtx, ULONG Current, uint32_t Frames)
+static ULONG DrainRender(STREAM_CONTEXT *StreamCtx, ULONG Current)
 {
-    ULONG rendered = (ULONG)InterlockedCompareExchange(&StreamCtx->RenderedPackets, 0, 0);
-    ULONG last = Current;
+    bool early;
+    uint32_t count = pattie_packet_drain_count(&StreamCtx->Shape, StreamCtx->NextDrain, Current,
+                                               WrittenInto(StreamCtx, Current + 1), &early);
 
-    if (StreamCtx->PacketCount >= 2 && rendered > Current + 1) {
-        last = Current + 1;
+    if (early) {
         StreamCtx->EarlyPasses++;
     } else {
         StreamCtx->OnTimePasses++;
     }
-    for (; StreamCtx->NextDrain <= last; StreamCtx->NextDrain++) {
-        DrainRenderPacket(StreamCtx, StreamCtx->NextDrain, Frames);
+    for (; count > 0; count--) {
+        DrainRenderPacket(StreamCtx, StreamCtx->NextDrain++);
     }
-    return StreamCtx->NextDrain - 1 - Current;
+    return early ? 1 : 0;
+}
+
+/*
+ * Whether a Speaker's pass at packet `Current` waits for the engine to write the one after
+ * it (pattie_packet_hold), having armed the timer to look again.
+ */
+static BOOLEAN HoldPass(STREAM_CONTEXT *StreamCtx, ULONG Current, ULONGLONG FiredAt)
+{
+    BOOLEAN waiting = StreamCtx->HeldSince != 0;
+    BOOLEAN missing = StreamCtx->Running && PacketMissing(StreamCtx, Current + 1);
+    uint64_t wait = pattie_packet_hold(&StreamCtx->Shape, missing, FiredAt, &StreamCtx->HeldSince);
+
+    if (wait == 0) {
+        return FALSE;
+    }
+    if (!waiting) {
+        StreamCtx->HeldPasses++;
+    }
+    (void)WdfTimerStart(StreamCtx->Timer, -(LONGLONG)wait);
+    return TRUE;
 }
 
 static VOID EvtStreamTimer(WDFTIMER Timer)
 {
     STREAM_CONTEXT *streamCtx = TimerContext(Timer)->StreamCtx;
     CIRCUIT_DEVICE_CONTEXT *device = streamCtx->Device;
-    ULONG index = (ULONG)streamCtx->CurrentPacket % streamCtx->PacketCount;
+    ULONG index = (ULONG)streamCtx->CurrentPacket % streamCtx->Shape.count;
     UCHAR *packet =
         (UCHAR *)streamCtx->Packets[index] + (index == 0 ? streamCtx->FirstPacketOffset : 0);
-    uint32_t frames = streamCtx->PacketSize / streamCtx->BytesPerFrame;
     ULONGLONG firedAt = Now();
     ULONGLONG completedAt;
-    LONG completed;
+    ULONG completed;
     ULONG ahead = 0;
+    uint64_t stampNs;
 
-    if (firedAt > streamCtx->DueTicks) {
-        ULONGLONG lateness = firedAt - streamCtx->DueTicks;
+    if (streamCtx->HeldSince == 0) { /* a waiting pass was counted when it first fired */
+        if (firedAt > streamCtx->DueTicks) {
+            ULONGLONG lateness = firedAt - streamCtx->DueTicks;
 
-        streamCtx->TotalLatenessTicks += lateness;
-        if (lateness > streamCtx->MaxLatenessTicks) {
-            streamCtx->MaxLatenessTicks = lateness;
+            streamCtx->TotalLatenessTicks += lateness;
+            if (lateness > streamCtx->MaxLatenessTicks) {
+                streamCtx->MaxLatenessTicks = lateness;
+            }
         }
+        streamCtx->Passes++;
     }
-    streamCtx->Passes++;
+    if (device->Kind == PATTIE_KIND_SPEAKER &&
+        HoldPass(streamCtx, (ULONG)streamCtx->CurrentPacket, firedAt)) {
+        return;
+    }
 
     if (ExAcquireRundownProtection(&device->Rundown)) {
         if (device->Kind == PATTIE_KIND_MICROPHONE) {
             if (streamCtx->Pcm16) {
-                pattie_ring_read_pcm16(device->Ring, (int16_t *)packet, frames);
+                pattie_ring_read_pcm16(device->Ring, (int16_t *)packet, streamCtx->Shape.frames);
             } else {
-                pattie_ring_read(device->Ring, (float *)packet, frames);
+                pattie_ring_read(device->Ring, (float *)packet, streamCtx->Shape.frames);
             }
         } else {
-            ahead = DrainRender(streamCtx, (ULONG)streamCtx->CurrentPacket, frames);
+            ahead = DrainRender(streamCtx, (ULONG)streamCtx->CurrentPacket);
         }
         /* The clock pair (ADR 0022): how far this side has got, and when, in
-         * nanoseconds of the performance counter, as apps read it. A Speaker's
-         * packet drained early plays, by the engine's position, from now to a
-         * packet from now: stamped then, so "frame N played at T" keeps meaning
-         * what it did. */
+         * nanoseconds of the performance counter, as apps read it. */
+        stampNs = pattie_packet_stamp_ns(&streamCtx->Shape, ahead, Now());
         if (device->Kind == PATTIE_KIND_MICROPHONE) {
-            pattie_ring_publish_read_clock(device->Ring, pattie_clock_ns(Now(), streamCtx->TickHz));
+            pattie_ring_publish_read_clock(device->Ring, stampNs);
         } else {
-            pattie_ring_publish_write_clock(
-                device->Ring, pattie_clock_ns(Now(), streamCtx->TickHz) +
-                                  (uint64_t)ahead * frames * 1000000000u / streamCtx->SampleRate);
+            pattie_ring_publish_write_clock(device->Ring, stampNs);
         }
         /* Wake the app's paced writer, reader or playout (ADR 0021). */
         (void)KeSetEvent(device->WakeEvent, IO_NO_INCREMENT, FALSE);
@@ -252,15 +291,15 @@ static VOID EvtStreamTimer(WDFTIMER Timer)
         RtlZeroMemory(packet, streamCtx->PacketSize); /* Device removed: silence */
     }
 
-    completed = InterlockedIncrement(&streamCtx->CurrentPacket) - 1;
+    completed = (ULONG)InterlockedIncrement(&streamCtx->CurrentPacket) - 1;
     completedAt = Now();
     InterlockedExchange64(&streamCtx->LastPacketStart, streamCtx->CurrentPacketStart);
     InterlockedExchange64(&streamCtx->CurrentPacketStart, (LONG64)completedAt);
     (void)AcxRtStreamNotifyPacketComplete(streamCtx->Stream, (ULONGLONG)completed, completedAt);
 
-    streamCtx->PacketsSinceRun++;
+    streamCtx->PacketsDone++;
     if (streamCtx->Running) {
-        ScheduleNextPass(streamCtx);
+        ScheduleNextPass(streamCtx, completedAt);
     }
 }
 
@@ -335,10 +374,11 @@ NTSTATUS EvtCircuitCreateStream(WDFDEVICE Device, ACXCIRCUIT Circuit, ACXPIN Pin
     streamCtx->Stream = stream;
     streamCtx->Device = device;
     streamCtx->BytesPerFrame = bytesPerFrame;
-    streamCtx->SampleRate = sampleRate;
     streamCtx->Pcm16 = pcm16;
     KeQueryPerformanceCounter(&frequency);
-    streamCtx->TickHz = (ULONGLONG)frequency.QuadPart;
+    streamCtx->Shape.kind = device->Kind;
+    streamCtx->Shape.sample_rate = sampleRate; /* the Device's: the format matches it (ADR 0023) */
+    streamCtx->Shape.tick_hz = (uint64_t)frequency.QuadPart;
 
     /* Which format Windows opened the stream in: float, or PCM16 through the conversion. */
     TraceLoggingWrite(
@@ -390,9 +430,12 @@ static NTSTATUS EvtStreamReleaseHardware(ACXSTREAM Stream)
     }
 
     streamCtx->PausedFrames = 0;
-    streamCtx->PacketsSinceRun = 0;
+    streamCtx->PacketsDone = 0;
     InterlockedExchange(&streamCtx->CurrentPacket, 0);
-    InterlockedExchange(&streamCtx->RenderedPackets, 0);
+    InterlockedExchange(&streamCtx->Reports, 0);
+    for (ULONG i = 0; i < MAX_PACKETS; i++) {
+        InterlockedExchange(&streamCtx->WrittenPacket[i], 0);
+    }
     streamCtx->NextDrain = 0;
     InterlockedExchange64(&streamCtx->LastPacketStart, 0);
     InterlockedExchange64(&streamCtx->CurrentPacketStart, 0);
@@ -412,8 +455,7 @@ static ULONGLONG SkipStaleCapture(STREAM_CONTEXT *StreamCtx)
     if (device->Kind != PATTIE_KIND_MICROPHONE || !ExAcquireRundownProtection(&device->Rundown)) {
         return 0;
     }
-    skipped =
-        pattie_ring_skip_stale(device->Ring, StreamCtx->PacketSize / StreamCtx->BytesPerFrame);
+    skipped = pattie_ring_skip_stale(device->Ring, StreamCtx->Shape.frames);
     ExReleaseRundownProtection(&device->Rundown);
     return skipped;
 }
@@ -422,16 +464,17 @@ static NTSTATUS EvtStreamRun(ACXSTREAM Stream)
 {
     STREAM_CONTEXT *streamCtx = StreamContext(Stream);
     ULONGLONG skippedFrames;
+    ULONGLONG now;
 
     if (streamCtx->Running) {
         return STATUS_SUCCESS;
     }
-    if (streamCtx->Timer == NULL || streamCtx->PacketCount == 0) {
+    if (streamCtx->Timer == NULL || streamCtx->Shape.count == 0) {
         return STATUS_INVALID_DEVICE_STATE;
     }
-    streamCtx->RunStartTicks = Now();
-    streamCtx->RunStartFrames = streamCtx->PausedFrames;
-    streamCtx->PacketsSinceRun = 0;
+    /* Goes on from where it paused; the first time, from frame 0. */
+    now = Now();
+    streamCtx->StartTicks = pattie_packet_resume(&streamCtx->Shape, streamCtx->PausedFrames, now);
     streamCtx->Passes = 0;
     streamCtx->LatePasses = 0;
     streamCtx->Stalls = 0;
@@ -439,30 +482,32 @@ static NTSTATUS EvtStreamRun(ACXSTREAM Stream)
     streamCtx->TotalLatenessTicks = 0;
     streamCtx->EarlyPasses = 0;
     streamCtx->OnTimePasses = 0;
+    streamCtx->SpacedPasses = 0;
+    streamCtx->HeldPasses = 0;
+    streamCtx->MissingPackets = 0;
+    streamCtx->HeldSince = 0;
     skippedFrames = SkipStaleCapture(streamCtx); /* before the timer is armed */
     TraceLoggingWrite(TraceProvider, "StreamRun", TraceLoggingLevel(TRACE_LEVEL_INFO),
                       TraceLoggingUInt32(streamCtx->Device->DeviceId, "DeviceId"),
                       TraceLoggingUInt64(skippedFrames, "StaleFramesSkipped"));
-    InterlockedExchange64(&streamCtx->CurrentPacketStart, (LONG64)streamCtx->RunStartTicks);
+    InterlockedExchange64(&streamCtx->CurrentPacketStart, (LONG64)now);
     streamCtx->Running = TRUE;
-    ScheduleNextPass(streamCtx);
+    ScheduleNextPass(streamCtx, 0);
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS EvtStreamPause(ACXSTREAM Stream)
 {
     STREAM_CONTEXT *streamCtx = StreamContext(Stream);
+    ULONGLONG at;
 
     if (!streamCtx->Running) {
         return STATUS_SUCCESS;
     }
-    {
-        ULONGLONG frames = Position(streamCtx);
-
-        streamCtx->Running = FALSE; /* an in-flight pass won't re-arm */
-        (void)WdfTimerStop(streamCtx->Timer, TRUE); /* waits for that pass */
-        streamCtx->PausedFrames = frames;
-    }
+    /* Before Running clears, so a position asked for during the wait never goes back. */
+    streamCtx->PausedFrames = Position(streamCtx, &at);
+    streamCtx->Running = FALSE; /* an in-flight pass won't re-arm */
+    (void)WdfTimerStop(streamCtx->Timer, TRUE); /* waits for that pass */
     TraceStreamStopped(streamCtx, "Pause");
     return STATUS_SUCCESS;
 }
@@ -483,7 +528,7 @@ static VOID FreePacketBuffers(STREAM_CONTEXT *StreamCtx)
             StreamCtx->Packets[i] = NULL;
         }
     }
-    StreamCtx->PacketCount = 0;
+    StreamCtx->Shape.count = 0;
 }
 
 static VOID EvtStreamFreeRtPackets(ACXSTREAM Stream, PACX_RTPACKET Packets, ULONG PacketCount)
@@ -557,7 +602,8 @@ static NTSTATUS EvtStreamAllocateRtPackets(ACXSTREAM Stream, ULONG PacketCount, 
         return status;
     }
 
-    streamCtx->PacketCount = PacketCount;
+    streamCtx->Shape.count = PacketCount;
+    streamCtx->Shape.frames = PacketSize / streamCtx->BytesPerFrame;
     streamCtx->PacketSize = PacketSize;
     streamCtx->FirstPacketOffset = allocation - PacketSize;
 
@@ -566,7 +612,7 @@ static NTSTATUS EvtStreamAllocateRtPackets(ACXSTREAM Stream, ULONG PacketCount, 
                       TraceLoggingUInt32(streamCtx->Device->DeviceId, "DeviceId"),
                       TraceLoggingUInt32(PacketCount, "PacketCount"),
                       TraceLoggingUInt32(PacketSize, "PacketBytes"),
-                      TraceLoggingUInt32(PacketSize / streamCtx->BytesPerFrame, "PacketFrames"));
+                      TraceLoggingUInt32(streamCtx->Shape.frames, "PacketFrames"));
     *Packets = packets;
     return STATUS_SUCCESS;
 }
@@ -582,41 +628,39 @@ static NTSTATUS EvtStreamGetCapturePacket(ACXSTREAM Stream, PULONG LastCapturePa
 {
     STREAM_CONTEXT *streamCtx = StreamContext(Stream);
 
-    *LastCapturePacket = (ULONG)InterlockedCompareExchange(&streamCtx->CurrentPacket, 0, 0) - 1;
+    *LastCapturePacket =
+        pattie_packet_captured((ULONG)InterlockedCompareExchange(&streamCtx->CurrentPacket, 0, 0));
     *QPCPacketStart = (ULONGLONG)InterlockedCompareExchange64(&streamCtx->LastPacketStart, 0, 0);
     *MoreData = FALSE;
     return STATUS_SUCCESS;
 }
 
-/*
- * The engine must fill exactly the next packet: anything else is late or early.
- * A packet it reports may be drained a packet early (DrainRender).
- */
+/* The engine must fill exactly the next packet (pattie_packet_reported). */
 static NTSTATUS EvtStreamSetRenderPacket(ACXSTREAM Stream, ULONG Packet, ULONG Flags,
                                          ULONG EosPacketLength)
 {
     STREAM_CONTEXT *streamCtx = StreamContext(Stream);
     ULONG current = (ULONG)InterlockedCompareExchange(&streamCtx->CurrentPacket, 0, 0);
+    pattie_packet_report report = pattie_packet_reported(current, Packet);
 
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(EosPacketLength);
 
-    if (Packet <= current) {
+    if (report == PATTIE_PACKET_ENDED) {
         return STATUS_DATA_LATE_ERROR;
     }
-    if (Packet > current + 1) {
+    if (report == PATTIE_PACKET_TOO_EARLY) {
         return STATUS_DATA_OVERRUN;
     }
-    InterlockedExchange(&streamCtx->RenderedPackets, (LONG)(Packet + 1));
-    return STATUS_SUCCESS;
+    InterlockedExchange(&streamCtx->WrittenPacket[Packet % MAX_PACKETS], (LONG)Packet);
+    InterlockedExchange(&streamCtx->Reports, 1);
+    return report == PATTIE_PACKET_PLAYING ? STATUS_DATA_LATE_ERROR : STATUS_SUCCESS;
 }
 
 static NTSTATUS EvtStreamGetPresentationPosition(ACXSTREAM Stream, PULONGLONG PositionInBlocks,
                                                  PULONGLONG QPCPosition)
 {
-    STREAM_CONTEXT *streamCtx = StreamContext(Stream);
-
-    *QPCPosition = Now();
-    *PositionInBlocks = Position(streamCtx); /* one block is one frame, every channel */
+    /* One block is one frame, every channel. */
+    *PositionInBlocks = Position(StreamContext(Stream), QPCPosition);
     return STATUS_SUCCESS;
 }

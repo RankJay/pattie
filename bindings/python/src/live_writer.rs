@@ -30,25 +30,17 @@ impl LiveStats {
     }
 }
 
-/// A LiveWriter's SDK object, shared with the microphone that handed it out.
-pub(crate) type LiveSlot = Arc<RwLock<Option<Arc<sdk::LiveWriter>>>>;
-
 /// A microphone's input for a live source (Microphone.live_writer()): audio
 /// relayed in real time from something with its own clock, held at about 40 ms
-/// and kept there for hours by drift compensation (ADR 0022).
+/// and kept there for hours by drift compensation.
+// ADR 0022.
 #[pyclass(module = "pattie")]
 pub(crate) struct LiveWriter {
-    pub(crate) inner: LiveSlot,
+    pub(crate) slot: Arc<Slot<sdk::LiveWriter>>,
 }
 
-impl LiveWriter {
-    fn get(&self) -> PyResult<Arc<sdk::LiveWriter>> {
-        self.inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .ok_or_else(|| PyValueError::new_err("this LiveWriter is closed"))
-    }
+fn live_writer_closed() -> PyErr {
+    PyValueError::new_err("this LiveWriter is closed")
 }
 
 #[pymethods]
@@ -57,14 +49,18 @@ impl LiveWriter {
     /// returns at once. Returns how many of the microphone's frames were queued.
     fn push(&self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<usize> {
         let bytes = audio_bytes(data)?;
-        let writer = self.get()?;
         // As Playout.push: converting and queueing without the GIL.
-        Ok(py.detach(move || writer.push_bytes(&bytes)))
+        py.detach(move || self.slot.long(|writer| writer.push_bytes(&bytes)))
+            .ok_or_else(live_writer_closed)
     }
 
+    /// The latency it holds, the correction in use and what was lost (a LiveStats).
     #[getter]
     fn stats(&self) -> PyResult<LiveStats> {
-        let stats = self.get()?.stats();
+        let stats = self
+            .slot
+            .short(sdk::LiveWriter::stats)
+            .ok_or_else(live_writer_closed)?;
         Ok(LiveStats {
             queued_frames: stats.queued_frames,
             correction_ppm: stats.correction_ppm,
@@ -74,11 +70,9 @@ impl LiveWriter {
     }
 
     /// Stops playing and gives the microphone's writer back. Closing twice is fine.
-    fn close(&self) {
-        self.inner
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+    fn close(&self, py: Python<'_>) {
+        // Ending it waits for its feeder thread, so without the GIL.
+        py.detach(|| self.slot.close());
     }
 
     fn __enter__(slf: Py<Self>) -> Py<Self> {
@@ -87,11 +81,12 @@ impl LiveWriter {
 
     fn __exit__(
         &self,
+        py: Python<'_>,
         _kind: Option<&Bound<'_, PyAny>>,
         _value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
     ) -> bool {
-        self.close();
+        self.close(py);
         false
     }
 }

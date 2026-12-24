@@ -9,13 +9,11 @@ from typing import Self
 
 import pattie
 from agents.realtime import RealtimeSession
-from agents.realtime.model import (
-    RealtimeModelListener,
-    RealtimePlaybackState,
-    RealtimePlaybackTracker,
-)
+from agents.realtime.model import RealtimeModelListener, RealtimePlaybackTracker
 from agents.realtime.model_events import RealtimeModelEvent
 from websockets.exceptions import ConnectionClosed
+
+from openai_agents_pattie.tracker import _PlayoutTracker
 
 # The Realtime API's default audio: 16-bit mono at 24 kHz.
 _MODEL = pattie.AudioFormat(24_000, "pcm16")
@@ -24,63 +22,6 @@ _DEVICE = pattie.AudioFormat(48_000, "f32")
 _CHUNK_SECONDS = 0.1  # per send_audio call
 _READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
 _SILENCE_AFTER = 0.05  # longer than a system packet; see PattieRealtimeAudio._read
-
-
-class _PlayoutTracker(RealtimePlaybackTracker):
-    """How far the listeners are into the model's reply, read from the Playout when the
-    SDK asks: at a barge-in it asks before anything is cut, and the answer becomes the
-    truncation's audio_end_ms.
-
-    Positions count Device frames since the Playout opened, minus what an interrupt
-    dropped: taken = pushed - still queued. That includes the Device's lead (a packet or
-    two the system holds but hasn't played), so it runs ahead by at most ~40 ms."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._playout: pattie.Playout | None = None
-        self._rate = 48_000
-        self._pushed = 0
-        # (item_id, content_index, first frame, frame past the last), oldest first
-        self._items: list[tuple[str, int, int, int]] = []
-
-    def _attach(self, playout: pattie.Playout | None, rate: int) -> None:
-        self._playout, self._rate = playout, rate
-        self._pushed = 0
-        self._items.clear()
-
-    def _pushed_audio(self, item_id: str, content_index: int, frames: int) -> None:
-        end = self._pushed + frames
-        if self._items and self._items[-1][:2] == (item_id, content_index):
-            self._items[-1] = (item_id, content_index, self._items[-1][2], end)
-        else:
-            self._items.append((item_id, content_index, self._pushed, end))
-        self._pushed = end
-
-    def _dropped(self, frames: int) -> None:
-        self._pushed -= frames
-
-    def on_interrupted(self) -> None:
-        super().on_interrupted()
-        self._items.clear()
-
-    def get_state(self) -> RealtimePlaybackState:
-        if self._playout is None or not self._items:
-            return {
-                "current_item_id": None,
-                "current_item_content_index": None,
-                "elapsed_ms": None,
-            }
-        taken = self._pushed - self._playout.queued_frames
-        # The oldest item not all taken; once everything has played, the last one.
-        item_id, index, first, end = next(
-            (item for item in self._items if taken < item[3]), self._items[-1]
-        )
-        frames = max(0, min(taken, end) - first)
-        return {
-            "current_item_id": item_id,
-            "current_item_content_index": index,
-            "elapsed_ms": frames * 1_000 / self._rate,
-        }
 
 
 class _Listener(RealtimeModelListener):
@@ -120,7 +61,11 @@ class PattieRealtimeAudio:
         _backend: object = None,
     ) -> None:
         self.microphone = pattie.Microphone(mic_name, _backend=_backend)
-        self.speaker = pattie.Speaker(speaker_name, _backend=_backend)
+        try:
+            self.speaker = pattie.Speaker(speaker_name, _backend=_backend)
+        except Exception:
+            self.microphone.close()  # both or neither: a retry finds the name free
+            raise
         self._tracker = _PlayoutTracker()
 
     @property
@@ -130,8 +75,9 @@ class PattieRealtimeAudio:
         return self._tracker
 
     async def run(self, session: RealtimeSession) -> None:
-        """Both directions, from inside ``async with session:``, until the session ends
-        or this is cancelled. The session's own events stay the app's to iterate."""
+        """Both directions, from inside ``async with session:``, until the session ends,
+        the Devices close or this is cancelled. The session's own events stay the app's
+        to iterate."""
         playout = self.microphone.playout(_MODEL)
         self._tracker._attach(playout, self.microphone.rate)
         listener = _Listener(playout, self._tracker)
@@ -156,11 +102,12 @@ class PattieRealtimeAudio:
 
     async def _listen(self, session: RealtimeSession, stop: threading.Event) -> None:
         """What Agent Speaker hears, sent in _CHUNK_SECONDS chunks, until a send finds the
-        connection gone: the SDK says nothing when the app closes the session itself."""
+        connection gone (the SDK says nothing when the app closes the session itself) or
+        the Speaker closes."""
         loop = asyncio.get_running_loop()
-        chunks: asyncio.Queue[bytes] = asyncio.Queue()
+        chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
 
-        def hand_over(chunk: bytes) -> None:  # on the reading thread
+        def hand_over(chunk: bytes | None) -> None:  # on the reading thread
             with contextlib.suppress(RuntimeError):  # the loop closed
                 loop.call_soon_threadsafe(chunks.put_nowait, chunk)
 
@@ -171,8 +118,7 @@ class PattieRealtimeAudio:
             name="pattie-speaker",
             daemon=True,
         ).start()
-        while True:
-            chunk = await chunks.get()
+        while (chunk := await chunks.get()) is not None:
             try:
                 await session.send_audio(chunk)
             except ConnectionClosed, AssertionError:  # AssertionError: "Not connected"
@@ -181,7 +127,7 @@ class PattieRealtimeAudio:
     def _read(
         self,
         converter: pattie.Converter,
-        hand_over: Callable[[bytes], None],
+        hand_over: Callable[[bytes | None], None],
         stop: threading.Event,
     ) -> None:
         """On its own thread: what the Speaker plays, converted, or silence paced by the
@@ -196,6 +142,7 @@ class PattieRealtimeAudio:
             try:
                 played = self.speaker.read(timeout=_READ_SECONDS)
             except ValueError:  # closed meanwhile
+                hand_over(None)
                 return
             now = time.monotonic()
             if played:

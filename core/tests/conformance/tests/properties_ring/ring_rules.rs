@@ -77,6 +77,12 @@ proptest! {
                     offered += n as u64;
                     overflow += (n - kept) as u64; // a full Ring drops the newest frames
                 }
+                SpeakerOp::DriverWriteSilence(n) => {
+                    let kept = n.min(capacity as usize - queue.len());
+                    ring.system_write_silence(n as u32);
+                    queue.extend(std::iter::repeat_n(0u32, kept));
+                    overflow += (n - kept) as u64;
+                }
                 SpeakerOp::AppRead(n) => {
                     let got: Vec<u32> = ring.app_read(n).iter().map(|s| s.to_bits()).collect();
                     let expected: Vec<u32> = queue.drain(..n.min(queue.len())).collect();
@@ -135,11 +141,15 @@ proptest! {
                     prop_assert_eq!(ring.header().read_frames, after.read);
                     prop_assert_eq!(ring.header().gap_frames, after.gap);
                 }
-                HostileOp::DriverWrite(n) | HostileOp::DriverWritePcm16(n) => {
-                    if matches!(op, HostileOp::DriverWrite(_)) {
-                        ring.system_write(&vec![0.5f32; n]);
-                    } else {
-                        ring.system_write_pcm16(&vec![1000i16; n]);
+                HostileOp::DriverWrite(n)
+                | HostileOp::DriverWritePcm16(n)
+                | HostileOp::DriverWriteSilence(n) => {
+                    match op {
+                        HostileOp::DriverWrite(_) => ring.system_write(&vec![0.5f32; n]),
+                        HostileOp::DriverWritePcm16(_) => {
+                            ring.system_write_pcm16(&vec![1000i16; n]);
+                        }
+                        _ => ring.system_write_silence(n as u32),
                     }
                     // Room the header allows: a reader counter ahead of the writer is
                     // impossible and ignored; one a Ring or more behind means full.

@@ -145,3 +145,27 @@ fn a_push_after_a_reply_finished_playing_starts_a_new_reply() {
 
     assert_eq!(cut.heard_frames, 1_200);
 }
+
+#[test]
+fn nothing_of_a_cut_reply_is_left_in_the_ones_after_it() {
+    let (backend, mic, playout, lead) = setup();
+    let lead = usize::try_from(lead).unwrap();
+
+    // Cut in the middle of its first piece each time, with a second one behind it.
+    for reply in 1..=4u8 {
+        let level = f32::from(reply) / 10.0;
+        playout.push(&[level; 9_600]);
+        playout.push(&[level; 9_600]);
+        assert_eq!(playout.queued_frames(), 19_200);
+        playout.shared.pump();
+        let heard = play(&backend, &mic, &playout, 4_800);
+
+        let cut = playout.interrupt();
+
+        let start = heard.iter().position(|&s| s == level).unwrap();
+        assert!(heard[start..].iter().all(|&s| s == level), "reply {reply}");
+        assert_eq!(cut.heard_frames, (heard.len() - start) as u64);
+        assert_eq!(playout.queued_frames(), 0);
+        play(&backend, &mic, &playout, lead + 480); // the lead plays out, then silence
+    }
+}

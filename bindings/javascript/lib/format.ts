@@ -1,6 +1,7 @@
 // Audio formats: plain objects, as voice APIs describe their audio.
 
 import type { Format as NativeFormat } from '../native/index.js';
+import { MAX_CHANNELS, whole } from './arguments.js';
 
 /** How samples are written: 32-bit float, 16-bit PCM, or 8-bit G.711 μ-law. */
 export type Encoding = 'f32' | 'pcm16' | 'ulaw';
@@ -25,6 +26,12 @@ export const DEVICE_FORMAT: Required<AudioFormat> = Object.freeze({
 /** `format` as the native module takes it (it checks the encoding itself). */
 export function nativeFormat(format: AudioFormat | undefined): NativeFormat | undefined {
     if (format === undefined) return undefined;
+    if (typeof format !== 'object' || format === null) {
+        throw new TypeError(`a format is { rate, encoding, channels }, not ${String(format)}`);
+    }
     const { rate, encoding, channels } = format;
-    return channels === undefined ? { rate, encoding } : { rate, encoding, channels };
+    const native = { rate: whole('format.rate', rate), encoding: String(encoding) };
+    return channels === undefined
+        ? native
+        : { ...native, channels: whole('format.channels', channels, MAX_CHANNELS) };
 }

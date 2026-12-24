@@ -6,6 +6,8 @@
  * @packageDocumentation
  */
 
+import { checkType, MAX_CHANNELS, whole } from './arguments.js';
+import { DEVICE_FORMAT } from './format.js';
 import { call, native } from './native.js';
 
 export type { AudioArray, AudioData } from './bytes.js';
@@ -22,11 +24,20 @@ export type { Stats } from './stats.js';
 /** Which kind of Device. */
 export type Kind = 'microphone' | 'speaker';
 
-/** The Device's stable ID: what Windows and PipeWire will call it, before it exists. */
+/**
+ * The Device's stable ID: what Windows and PipeWire will call it, before it exists.
+ *
+ * @throws `PattieError` `UNSUPPORTED_FORMAT` for a rate or channel count a
+ * Device can't have.
+ */
 export function stableId(
     kind: Kind,
     name: string,
     options: { rate?: number; channels?: number } = {},
 ): string {
-    return call(() => native.stableId(kind, name, options.rate ?? 48_000, options.channels ?? 1));
+    checkType('kind', kind, 'string');
+    checkType('name', name, 'string');
+    const rate = whole('rate', options.rate ?? DEVICE_FORMAT.rate);
+    const channels = whole('channels', options.channels ?? DEVICE_FORMAT.channels, MAX_CHANNELS);
+    return call(() => native.stableId(kind, name, rate, channels));
 }

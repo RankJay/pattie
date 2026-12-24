@@ -11,8 +11,8 @@ keywords = ["audio", "virtual-audio", "microphone", "speaker", "routing"]
 categories = ["multimedia::audio"]
 # What goes to crates.io. core/ is the C core, copied in from the repo's core/
 # by publish.yml just before `cargo publish` (build.rs reads it from there when
-# it is present, from ../../core otherwise).
-include = ["Cargo.toml", "build.rs", "src/**", "core/include/**", "core/src/**"]
+# it is present, from ../../core otherwise); so are LICENSE and NOTICE.
+include = ["Cargo.toml", "LICENSE", "NOTICE", "build.rs", "src/**", "core/include/**", "core/src/**"]
 
 [dependencies]
 

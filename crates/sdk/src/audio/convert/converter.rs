@@ -70,14 +70,13 @@ impl Converter {
         if from.channels != to.channels && from.channels != 1 && to.channels != 1 {
             return Err(Error::UnsupportedFormat);
         }
-        let channels = from.channels.min(to.channels);
-        let resamplers = if from.rate == to.rate {
-            Vec::new()
-        } else {
-            (0..channels)
-                .map(|_| Resampler::new(from.rate, to.rate))
-                .collect()
-        };
+        let mut resamplers = Vec::new();
+        if from.rate != to.rate {
+            let first = Resampler::new(from.rate, to.rate);
+            let channels = from.channels.min(to.channels);
+            resamplers.extend((1..channels).map(|_| first.another()));
+            resamplers.push(first);
+        }
         let resampled = vec![Vec::new(); resamplers.len()];
         Ok(Converter {
             from,
@@ -118,9 +117,6 @@ impl Converter {
     /// reply's bytes must not land after half a sample of the cut one.
     pub(crate) fn reset(&mut self) {
         self.pending.clear();
-        let (from, to) = (self.from.rate, self.to.rate);
-        for resampler in &mut self.resamplers {
-            *resampler = Resampler::new(from, to);
-        }
+        self.resamplers.iter_mut().for_each(Resampler::restart);
     }
 }
