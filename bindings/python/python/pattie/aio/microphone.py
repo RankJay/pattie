@@ -1,5 +1,6 @@
 """AsyncMicrophone: a Microphone whose writes and waits are awaitable."""
 
+import asyncio
 from collections.abc import Buffer
 from types import TracebackType
 from typing import Self
@@ -50,6 +51,9 @@ class AsyncMicrophone:
             name, rate=rate, channels=channels, strict=strict, _backend=_backend
         )
         self._waits = _Waits()
+        # One write at a time, in the order they were called: each goes in a piece at
+        # a time, and two at once took turns, piece by piece.
+        self._writing = asyncio.Lock()
 
     @property
     def id(self) -> int:
@@ -88,17 +92,19 @@ class AsyncMicrophone:
 
     async def write(self, data: Buffer) -> int:
         """Writes ``data`` at the pace listeners take it, without blocking the
-        event loop. Returns how many of the microphone's frames went in."""
+        event loop. Returns how many of the microphone's frames went in. Writes at
+        once (a task per chunk, say) go in one after the other, in order."""
         # The caller may change or free anything but bytes while this waits.
         audio = memoryview(data if isinstance(data, bytes) else _audio_bytes(data))
         total = 0
-        for start in range(0, len(audio), self._piece_bytes):
-            samples = memoryview(self._input.convert(audio[start : start + self._piece_bytes]))
-            written = 0
-            while written * self._frame_bytes < len(samples):
-                rest = samples[written * self._frame_bytes :]
-                written += await self._waits.run(self._mic.write, rest, _PIECE_SECONDS)
-            total += written
+        async with self._writing:
+            for start in range(0, len(audio), self._piece_bytes):
+                samples = memoryview(self._input.convert(audio[start : start + self._piece_bytes]))
+                written = 0
+                while written * self._frame_bytes < len(samples):
+                    rest = samples[written * self._frame_bytes :]
+                    written += await self._waits.run(self._mic.write, rest, _PIECE_SECONDS)
+                total += written
         return total
 
     def write_nowait(self, data: Buffer) -> int:
@@ -106,7 +112,10 @@ class AsyncMicrophone:
         return self._mic.write_nowait(self._input.convert(data))
 
     async def wait_for_playout(self) -> None:
-        """Waits until listeners have taken everything written so far."""
+        """Waits until listeners have taken everything written so far, a write()
+        still in progress included."""
+        async with self._writing:
+            pass  # not held while waiting: a later write needn't wait for silence
         while not await self._waits.run(self._mic.wait_for_playout, _PIECE_SECONDS):
             pass
 

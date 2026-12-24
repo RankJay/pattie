@@ -3,7 +3,7 @@ waits run on."""
 
 import asyncio
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TypeVar
 
 # The longest one wait in the worker thread lasts: 100 ms.
@@ -27,11 +27,15 @@ class _Waits:
 
     async def run(self, call: Callable[..., T], *args: object) -> T:
         """Runs ``call(*args)`` on one of these threads and returns its result."""
+        return await asyncio.wrap_future(self.start(call, *args))
+
+    def start(self, call: Callable[..., T], *args: object) -> Future[T]:
+        """Starts ``call(*args)`` on one of these threads."""
         if self._pool is None:
             self._pool = ThreadPoolExecutor(
                 max_workers=_MOST_AT_ONCE, thread_name_prefix="pattie-aio"
             )
-        return await asyncio.get_running_loop().run_in_executor(self._pool, call, *args)
+        return self._pool.submit(call, *args)
 
     def shut_down(self) -> None:
         """Lets the threads end once their calls return; a later call makes new
