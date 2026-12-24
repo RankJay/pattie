@@ -123,7 +123,7 @@ Every error is a `PattieError` with a `code`, and its message says the fix:
 
 and `ACCESS_DENIED`, `NO_BACKEND`, `VERSION_MISMATCH`, `BAD_BUFFER_SIZE`,
 `BAD_NAME`, `WRONG_KIND`, `SYSTEM_REFUSED`, `PROTOCOL_ERROR`, `OS_ERROR`: the
-same errors as the Python binding's exceptions (ADR 0019). An SDK error newer
+same errors as the Python binding's exceptions. An SDK error newer
 than this package's codes is `ERROR`, with the SDK's message. `PattieErrorCode`
 is the union of them all, for a `switch` the compiler checks.
 
@@ -140,5 +140,4 @@ pnpm build && pnpm test:release   # a release build, packed and installed as use
 
 `src/` is the Rust (napi-rs) over the SDK; `lib/` is the TypeScript layer,
 which holds only JavaScript idioms (`using`, `for await`, `AbortSignal`, the
-error class). Every audio rule lives in the SDK. The design is ADR 0019's
-amendment of 2026-11-20.
+error class). Every audio rule lives in the SDK.

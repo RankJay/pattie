@@ -8,8 +8,8 @@
     its output brought back, so the runbook's guest steps need no hands on the
     VM window.
 
-    Not a kernel debugger: a live debugger bugchecks this VM (NMI 0x80, finding 1
-    in .ai/ops/vm-findings.md). Crashes are still read from minidumps; `pull`
+    Not a kernel debugger: a live debugger bugchecks this VM (NMI 0x80, a known
+    VMware issue). Crashes are still read from minidumps; `pull`
     fetches them for analyze-minidump.ps1.
 
     Needs VMware Tools in the guest. The VM is encrypted and guest commands need
@@ -17,6 +17,9 @@
     user can decrypt (Export-Clixml, DPAPI): run `.\vm.ps1 setup` yourself once.
     vmrun takes them on its command line, so they show in the host's process
     list while it runs; acceptable for a throwaway test VM only.
+
+    Set PATTIE_VMX to the VM's .vmx file (or pass -Vmx). Set PATTIE_VMRUN to
+    vmrun.exe if VMware isn't in its default folder (or pass -VmRun).
 
 .EXAMPLE
     .\vm.ps1 setup                                  # once, interactive
@@ -37,8 +40,8 @@ param(
     [string]$Command,
     [Parameter(Position = 1)][string]$Arg1,
     [Parameter(Position = 2)][string]$Arg2,
-    [string]$Vmx = 'E:\Softwares\viaduct-test\viaduct-test.vmx',
-    [string]$VmRun = 'E:\Softwares\VMs\vmrun.exe',
+    [string]$Vmx = $env:PATTIE_VMX,
+    [string]$VmRun = $env:PATTIE_VMRUN,
     # Seconds `run` waits for the guest command before giving up on it.
     [int]$TimeoutSec = 600,
     # Guest Windows account `setup` asks for (an administrator in the guest).
@@ -49,7 +52,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $secrets = Join-Path $env:LOCALAPPDATA 'pattie-vm\credentials.xml'
 
-if (-not (Test-Path $VmRun)) { throw "Missing vmrun.exe: $VmRun" }
+if (-not $VmRun) { $VmRun = "${env:ProgramFiles(x86)}\VMware\VMware Workstation\vmrun.exe" }
+if (-not (Test-Path $VmRun)) { throw "Missing vmrun.exe: $VmRun. Set PATTIE_VMRUN to it, or pass -VmRun." }
+if (-not $Vmx) { throw 'No VM given. Set PATTIE_VMX to its .vmx file, or pass -Vmx.' }
 if (-not (Test-Path $Vmx)) { throw "Missing VM: $Vmx" }
 
 if ($Command -eq 'setup') {

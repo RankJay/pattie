@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "The MSI's custom actions (ADR 0024): a DLL that puts the driver on or takes it off through pattie-install, inside the installer's transaction"
+description = "The MSI's custom actions: a DLL that puts the driver on or takes it off through pattie-install, inside the installer's transaction"
 
 [lib]
 # The DLL the MSI calls (cdylib); rlib too, so `cargo test` can reach the

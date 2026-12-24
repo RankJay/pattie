@@ -22,11 +22,10 @@ a virtual mic (soundboards, routers, AI voice agents) tell their users to instal
 third-party cable. Pattie is the missing piece: a kernel driver plus a small Rust SDK
 that talks to it over shared memory.
 
-> **Status: SDK 0.3.1 is out for Rust, Python and Node.js. Linux works today; the
-> Windows driver isn't signed yet.** On Linux there is nothing else to install. On
-> Windows the driver, SDK and CLI work end to end in a test VM, including a real Zoom
-> call, but the driver is only test-signed. What's left before the v0 gate is an
-> attestation-signed driver installed on a clean Windows 11 with Secure Boot on.
+> **Status: SDK 0.3.1 is out for Rust, Python and Node.js. Linux works today; a signed
+> Windows driver is coming soon.** On Linux there is nothing else to install. On Windows
+> the driver, SDK and CLI work end to end in a test VM, including a real Zoom call. The
+> driver there is test-signed, so it doesn't load on an ordinary PC yet.
 
 ## Try it
 
@@ -81,10 +80,12 @@ PipeWire nodes instead of a driver.
 | A Rust SDK: create a Device, write to its mic or read from its speaker | A meeting bot or recorder |
 | A shared-memory channel between your app and the driver | A GUI app |
 
-The same API is meant to work on Linux and macOS too. Windows works up to the v0 gate
-(a signed driver is next); Linux works (ADR 0018: PipeWire, inside the app's own process, no driver to install;
-Microphones and Speakers, every Device format, tested on a real PipeWire); macOS comes
-later.
+The same API works on each platform Pattie supports:
+
+- **Linux** works today, through PipeWire inside the app's own process. Microphones,
+  Speakers and every Device format are tested on a real PipeWire.
+- **Windows** works with the test-signed driver. The signed one is coming soon.
+- **macOS** isn't supported yet.
 
 ## Where it stands
 
@@ -100,8 +101,8 @@ Measured in a VMware Windows 11 guest (test-signed driver, Driver Verifier on):
 | Every CPU core at 100% | ✅ no dropouts |
 | 32 Devices from 32 apps at once | ✅ |
 | CPU cost per stream | under 0.2% of one core |
-| Added latency | ✅ ~28 ms (speaker), ~40 ms (mic): a third to a quarter of VB-CABLE's ~109 ms on the same VM. The original goal, under 10 ms, is still ahead (it needs smaller engine periods than Windows' default) |
-| Attestation-signed install, Secure Boot on | ⏳ the v0 gate, next |
+| Added latency | ✅ ~18 ms (speaker), ~40 ms (mic). VB-CABLE adds ~109 ms on the same VM |
+| Signed driver, installed with Secure Boot on | ⏳ coming soon |
 
 ## Words we use
 
@@ -170,16 +171,18 @@ Add `-p:RunCodeAnalysis=true` for Microsoft's driver code analysis. Output goes 
   the repository layout, the lint rules.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 - [driver/README.md](driver/README.md): the driver, and testing it in a VM.
-- [bindings/python/](bindings/python/README.md), [integrations/pipecat/](integrations/pipecat/README.md): Python, Pipecat.
+- [bindings/python/](bindings/python/README.md): Python.
 - [bindings/javascript/](bindings/javascript/README.md): Node.js and Electron.
+- [examples/teams-agent/](examples/teams-agent/README.md): a voice agent in a Teams meeting.
 
-## Not in v0
+## Not supported yet
 
-Deliberately left out, to reach the gate first: loopback devices, renaming a live
-Device, volume and mute, more than 32 Devices, latency under 10 ms (the original
-goal, still ahead), 24-bit and rates beyond 44.1 / 48 / 96 kHz, more than 8
-channels, installer self-heal (the SDK reconnecting by itself after a driver
-update), the macOS backend, bindings for C and Swift.
+- **Devices:** loopback devices, renaming a live Device, volume and mute, more than 32
+  at once.
+- **Formats:** 24-bit samples, Device rates other than 44.1, 48 and 96 kHz, more than 8 channels.
+- **Platforms and languages:** macOS, C and Swift.
+- **Driver updates:** the SDK doesn't reconnect by itself after one. The app creates its
+  Device again.
 
 ## License
 

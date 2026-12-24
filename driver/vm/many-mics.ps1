@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Runs several `pattie-cli mic` instances at once from one window. For the
-    test VM's run (c), 8 Devices at once, and 32, the limit since ADR 0030.
+    Runs several `pattie-cli mic` instances at once from one window. For
+    testing many Devices at once in the test VM, up to 32, the limit.
 
 .DESCRIPTION
     Starts -Count separate pattie-cli processes (separate Owners, as separate

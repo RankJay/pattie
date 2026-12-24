@@ -84,6 +84,9 @@ impl Shared {
             unsafe { (api.stream_destroy)(old) };
         }
         self.state.store(STATE_UNCONNECTED, Ordering::Release);
+        // Forgotten here, under the loop's lock and with no stream to report one, so
+        // a loss from now on is the new stream's, and the watcher sees it.
+        self.watch_state().lost = false;
         // SAFETY: an empty property list (the variadic list is just the
         // terminating null); null on failure.
         let props = unsafe { (api.properties_new)(std::ptr::null()) };
@@ -166,9 +169,8 @@ fn watch(shared: &Shared) {
         drop(state);
         let back = shared.connect().is_ok();
         state = shared.watch_state();
-        if back {
-            state.lost = false;
-        } else if !state.closing {
+        if !back && !state.closing {
+            state.lost = true;
             state = shared
                 .wake
                 .wait_timeout(state, RECONNECT_RETRY)

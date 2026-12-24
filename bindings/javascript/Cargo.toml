@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Node.js binding of the Pattie SDK (ADR 0019), built with napi-rs as the pattie npm package"
+description = "Node.js binding of the Pattie SDK, built with napi-rs as the pattie npm package"
 
 [lib]
 name = "pattie_native"

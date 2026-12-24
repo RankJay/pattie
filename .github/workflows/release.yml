@@ -257,7 +257,7 @@ jobs:
 
             - `pattie-driver-*-x64-unsigned.zip`: the driver package (inf, sys, pdb), unsigned.
             - `pattie-*.cab`: the attestation cab. Sign it with the EV certificate, submit it
-              in Partner Center, then run the gate: a clean Windows 11 with Secure Boot on.
+              in Partner Center, then install it on a clean Windows 11 with Secure Boot on.
             - `windows-pattie-cli.exe`, `linux-pattie-cli`: the test tool.
             - `pattie-*.whl`: the Python package (CPython 3.14+), for
               Windows x64 and Linux x64/arm64. publish.yml puts the same wheels on PyPI.

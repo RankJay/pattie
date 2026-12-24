@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Host-side tests for the pure C driver core (ADR 0002, ADR 0008)"
+description = "Host-side tests for the pure C driver core"
 
 [dependencies]
 

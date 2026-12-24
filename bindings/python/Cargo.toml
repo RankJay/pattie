@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Python binding of the Pattie SDK (ADR 0019), built with maturin as the pattie package"
+description = "Python binding of the Pattie SDK, built with maturin as the pattie package"
 
 [lib]
 name = "_native"

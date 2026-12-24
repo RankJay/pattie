@@ -131,3 +131,6 @@ impl Drop for PipeWireNode {
         unsafe { (api.thread_loop_destroy)(shared.thread_loop) };
     }
 }
+
+#[cfg(test)]
+mod tests;

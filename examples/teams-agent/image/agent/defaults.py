@@ -1,6 +1,6 @@
 """Make the agent's Devices the default microphone and speaker.
 
-Pattie never makes a Device the default by itself (ADR 0018: `priority.session` 0), which
+Pattie never makes a Device the default by itself (its `priority.session` is 0), which
 is right on a desktop. Here the whole machine belongs to the agent, and Chromium records
 from the default source and plays to the default sink, so we choose them explicitly.
 """

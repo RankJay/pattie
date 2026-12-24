@@ -17,5 +17,9 @@ dump or a trace helps for driver issues.
 - the SDK's shared memory with the driver (`crates/sdk/src/ring/`) and its Commands;
 - the installer (`crates/install`, `crates/msi`, `release/`).
 
-Nothing is published yet, so there are no supported releases; reports apply to the
-latest commit on the default branch.
+## Supported versions
+
+- **SDK** (crates.io, PyPI, npm): fixes go into a new release, so report against the
+  latest one.
+- **Driver and installer:** a signed release is coming soon. Until then, report against
+  the latest commit on `main`.

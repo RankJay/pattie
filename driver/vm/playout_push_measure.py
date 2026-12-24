@@ -1,4 +1,4 @@
-"""Does a big Playout.push starve the playout's feeder? (measurements.md, run i)
+"""Does a big Playout.push starve the playout's feeder?
 
 A voice agent's long reply pushed in 10 s pieces into a Microphone's playout,
 at 8 channels and 96 kHz by default: before the fix, each push grew one queue

@@ -103,13 +103,12 @@ pub fn spread(values: &mut [f64]) -> String {
     )
 }
 
-/// What a run's median added latency by delivery is held to (the brief's quality
-/// bar, restated 2026-11-14): the gate per direction, and the original goal.
+/// What a run's median added latency by delivery is held to, per direction.
 pub fn target_note(direction: &str) -> &'static str {
     match direction {
-        "mic" => "gate: under 45 ms and below VB-CABLE; goal: under 10 ms",
-        "speaker" => "gate: under 32 ms and below VB-CABLE; goal: under 10 ms",
-        _ => "the baseline Pattie's gate must beat; goal: under 10 ms",
+        "mic" => "target: under 45 ms, and below VB-CABLE",
+        "speaker" => "target: under 32 ms, and below VB-CABLE",
+        _ => "the baseline a Pattie Device must beat",
     }
 }
 

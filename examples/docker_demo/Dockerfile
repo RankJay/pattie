@@ -13,7 +13,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         pipewire pipewire-pulse wireplumber dbus dbus-user-session pulseaudio-utils tini \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir pattie==0.3.0 \
+    && pip install --no-cache-dir pattie==0.3.1 \
     && useradd --create-home --uid 1000 demo
 
 WORKDIR /app

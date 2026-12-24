@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Drives the driver's control device directly, to check two fixes from the
-    security review of 2026-11-14 (.ai/research/security-review-kernel-2026-11-14.md).
+    Drives the driver's control device directly, to check that hostile
+    or badly timed requests are refused.
 
 .DESCRIPTION
-    -Mode Race (finding 1): opens \\.\Pattie, says Hello, and has 6 threads
+    -Mode Race: opens \\.\Pattie, says Hello, and has 6 threads
     send overlapped Create Device requests at once while another thread closes
     the handle, so some are still queued or in flight; repeats. (Threads,
     because the driver's sequential queue runs an idle queue's request on the
@@ -14,11 +14,11 @@
     memory still locked (and likely a bugcheck when the process exits). After
     it, those late Creates are refused, and no "Race" endpoint is left.
 
-    -Mode Burst (finding 2): 40 threads send a Create Device request each, at
+    -Mode Burst: 40 threads send a Create Device request each, at
     once, on one handle. Only 32 may hold a pinned Ring at a time; requests past
     that are refused at once with ERROR_BUSY (170). Then it closes the handle.
 
-    -Mode Gone (ADR 0024, VM-STEPS R5): a forced removal under a live Owner.
+    -Mode Gone: a forced removal under a live Owner.
     Opens \\.\Pattie, says Hello, creates a Device, then disables the root
     device with CM_DISABLE_ABSOLUTE ("don't ask the driver"), which skips the
     query-remove veto as no installer or pnputil does. On the still-open handle
@@ -26,7 +26,7 @@
     STATUS_DEVICE_REMOVED (Win32 1617, the SDK's DriverRemoved), closes it,
     re-enables the root and checks a new Owner can create a Device again.
 
-    -Mode Names (finding 5): opening the device with a trailing name
+    -Mode Names: opening the device with a trailing name
     (\\.\Pattie\x) must fail with ERROR_FILE_NOT_FOUND (2); opening
     \\.\Pattie itself must still work.
 

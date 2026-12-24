@@ -13,10 +13,10 @@
 
     -DriverVersion stamps DriverVer with a chosen version (four numbers); without
     it StampInf derives one from the build time. Two packages with rising
-    versions are what an in-place upgrade test needs (vm-steps.md, section R).
+    versions are what an in-place upgrade test needs.
 
     It does not install, load or trust anything on this machine. Copy the package
-    folder into the VM and run install-in-vm.ps1 there (.ai/ops/vm-steps.md).
+    folder into the VM and run install-in-vm.ps1 there.
 #>
 [CmdletBinding()]
 param(

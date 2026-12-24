@@ -9,8 +9,8 @@
     package's test certificate (in this VM only) and installs pattie.inf from
     this folder.
 
-    -Signed <folder>, the gate run: needs Secure Boot on and test signing off
-    (the "clean" snapshot). Trusts nothing; checks that the folder's catalog is
+    -Signed <folder>: needs Secure Boot on and test signing off (a snapshot from
+    before prepare-vm.ps1). Trusts nothing; checks that the folder's catalog is
     signed by Microsoft (attestation signing) and installs its pattie.inf.
 
     Then, in both: installs with `pattie-cli install` (creates the root device
@@ -41,8 +41,8 @@ if (-not $admin) { throw 'Run this as Administrator.' }
 $testSigning = ((& bcdedit /enum '{current}') -join "`n") -match '(?mi)^testsigning\s+Yes'
 
 if ($Signed) {
-    if ($testSigning) { throw 'Test signing is on: the gate run needs the "clean" snapshot (see .ai/ops/vm-steps.md, section H).' }
-    if (-not (Confirm-SecureBootUEFI)) { throw 'Secure Boot is off: the gate run needs it on (the "clean" snapshot).' }
+    if ($testSigning) { throw 'Test signing is on: -Signed needs it off. Revert to a snapshot from before prepare-vm.ps1.' }
+    if (-not (Confirm-SecureBootUEFI)) { throw 'Secure Boot is off: -Signed needs it on. Revert to a snapshot from before prepare-vm.ps1.' }
     $package = (Resolve-Path $Signed).Path
     $catalog = Get-AuthenticodeSignature (Join-Path $package 'pattie.cat')
     if ($catalog.Status -ne 'Valid' -or $catalog.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
@@ -51,7 +51,7 @@ if ($Signed) {
     Write-Host "== Microsoft-signed package: $($catalog.SignerCertificate.Subject)"
 } else {
     if (-not $testSigning) {
-        throw 'Test signing is off. Run prepare-vm.ps1 first and reboot (see .ai/ops/vm-steps.md).'
+        throw 'Test signing is off. Run prepare-vm.ps1 first and reboot.'
     }
     $package = $here
     Write-Host '== Trusting the test certificate (this VM only)'
@@ -64,7 +64,7 @@ if ($Signed) {
     }
 }
 
-Write-Host '== Installing the driver (pattie-cli install, ADR 0016)'
+Write-Host '== Installing the driver (pattie-cli install)'
 & (Join-Path $here 'pattie-cli.exe') install $package
 $installExit = $LASTEXITCODE
 # 3010: installed, finished at the next restart (an app holds a Device; ADR 0024).

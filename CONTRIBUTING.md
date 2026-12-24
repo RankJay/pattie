@@ -11,7 +11,7 @@ pass, and for anything subtle check that breaking the code breaks the test.
 Ring go in `core/src/` with a host test in `core/tests/`. The shell stays thin.
 - **The ABI is a contract.** Change `pattie_abi.h` and `abi.rs` together; the
 `abi_mirror` test fails if they drift. Within major 1, only add (a new minor),
-and use the reserved spare bytes only for what ADR 0017 placed there.
+and open an issue before you use any of the reserved spare bytes.
 - **Check driver changes against Microsoft's samples** (the ACX samples and SdcaVad in
 `Windows-driver-samples`) before taking them to the VM. Most hard-won fixes came
 from matching what those samples do.

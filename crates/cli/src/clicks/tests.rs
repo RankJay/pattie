@@ -98,15 +98,15 @@ fn frames_convert_to_hns_at_the_stream_rate() {
 }
 
 #[test]
-fn each_direction_names_its_gate_and_the_10_ms_goal() {
+fn each_direction_names_its_target() {
     let notes = ["mic", "speaker", "cable"].map(target_note);
 
     assert_eq!(
         notes,
         [
-            "gate: under 45 ms and below VB-CABLE; goal: under 10 ms",
-            "gate: under 32 ms and below VB-CABLE; goal: under 10 ms",
-            "the baseline Pattie's gate must beat; goal: under 10 ms",
+            "target: under 45 ms, and below VB-CABLE",
+            "target: under 32 ms, and below VB-CABLE",
+            "the baseline a Pattie Device must beat",
         ]
     );
 }

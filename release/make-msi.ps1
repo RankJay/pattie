@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the installer (ADR 0024): one per-machine MSI that puts the driver
+    Builds the installer: one per-machine MSI that puts the driver
     and pattie-cli on a machine. Runs on the host; it installs nothing.
 
 .DESCRIPTION
@@ -25,8 +25,7 @@
     The release MSI is then Authenticode-signed by hand with the EV certificate
     (the script prints the command), as the attestation cab is.
 
-    Needs the .NET SDK and WiX v6 (`dotnet tool install --global wix`):
-    .ai/ops/vm-host-changes.md, change 24. VM checks: .ai/ops/vm-steps.md, R3.
+    Needs the .NET SDK and WiX v6 (`dotnet tool install --global wix`).
 #>
 [CmdletBinding()]
 param(
@@ -115,7 +114,7 @@ if ($Release) {
         }
     }
     if ($releaseCode -notmatch $guid) {
-        $refusals += "identity.wxi has no release UpgradeCode (ADR 0024)"
+        $refusals += "identity.wxi has no release UpgradeCode"
     } elseif ($releaseCode -eq $testCode) {
         $refusals += "the release UpgradeCode is the test one"
     }
@@ -169,5 +168,5 @@ if ($Release) {
     Write-Host 'Sign it with the EV certificate before shipping, e.g.:'
     Write-Host "  signtool sign /fd SHA256 /tr <RFC 3161 timestamp URL> /td SHA256 <certificate options> `"$msi`""
 } else {
-    Write-Host 'A test MSI: unsigned, test UpgradeCode, for the VM only (vm-steps.md, R3).'
+    Write-Host 'A test MSI: unsigned, test UpgradeCode, for the VM only.'
 }

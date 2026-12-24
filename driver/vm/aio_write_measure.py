@@ -1,4 +1,4 @@
-"""A/B measurement of AsyncMicrophone.write on long buffers (measurements.md, run h).
+"""A/B measurement of AsyncMicrophone.write on long buffers.
 
 The loop before the quadratic-copy fix (each 100 ms wait handed the whole
 remainder of the buffer) against the loop after it (each wait handed at most
