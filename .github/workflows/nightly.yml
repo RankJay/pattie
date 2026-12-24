@@ -120,11 +120,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -162,11 +158,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install && rustup component add llvm-tools-preview
+      - uses: ./.github/actions/setup-rust
+      - run: rustup component add llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
@@ -225,11 +218,7 @@ jobs:
         os: [ubuntu-24.04, windows-2025-vs2026]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - uses: ./.github/actions/setup-rust
       - name: Run it
         # Quoted: a plain YAML value can't end in a colon.
         run: "cargo test -p pattie --release --lib e2e::"

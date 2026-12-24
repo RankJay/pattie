@@ -28,11 +28,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The workspace includes the Python binding; PyO3's build needs Python 3.14+.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -58,11 +54,7 @@ jobs:
       CC: ${{ matrix.cc }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.cc }}
@@ -83,11 +75,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the tests
         run: cargo test -p pattie --test linux_pipewire --no-run
@@ -116,11 +106,7 @@ jobs:
         working-directory: bindings/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: python
@@ -153,11 +139,10 @@ jobs:
         working-directory: bindings/javascript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        if: matrix.os == 'linux' && matrix.node == '24'
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: javascript
@@ -224,11 +209,10 @@ jobs:
         working-directory: integrations/pipecat
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        if: matrix.os == 'linux'
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: pipecat
@@ -271,11 +255,10 @@ jobs:
         working-directory: integrations/elevenlabs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        if: matrix.os == 'linux'
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: elevenlabs
@@ -319,11 +302,10 @@ jobs:
         working-directory: integrations/livekit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        if: matrix.os == 'linux'
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: livekit
@@ -371,11 +353,10 @@ jobs:
         working-directory: integrations/pydantic-ai
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        if: matrix.os == 'linux'
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: pydantic-ai
@@ -419,11 +400,10 @@ jobs:
         working-directory: integrations/openai-agents
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      - name: Start installing PipeWire (a later step waits for it)
+        if: matrix.os == 'linux'
+        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: openai-agents
@@ -471,19 +451,18 @@ jobs:
       - uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3.0.0
         with:
           msbuild-architecture: x64
-      # Rust (for the MSI's custom actions) and its cache come before the driver
-      # build: when the cache only partly matches, rust-cache deletes every file
-      # in target/ outside Cargo's own folders, target/driver/ included. Restored
-      # after the build, it deleted the driver it had just built (2026-11-19).
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master; installs rustup where it is missing
-        with:
-          toolchain: stable
-      - name: Rust toolchain (the version in rust-toolchain.toml)
-        run: rustup toolchain install
+      # Rust is for the MSI's custom actions and CLI. Only their own build folder is
+      # cached (make-msi.ps1's): nothing else here is Cargo's, and when a cache only
+      # partly matches, rust-cache deletes every file it doesn't know in its folder.
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target/msi/build
       - uses: ./.github/actions/restore-wdk
       - name: Build (Release, warnings are errors, Microsoft's code analysis)
         run: msbuild driver/pattie.vcxproj -p:Configuration=Release -p:Platform=x64 -p:RunCodeAnalysis=true -p:PattieWdkNuGet=true -nologo -v:minimal
+        env:
+          _CL_: /MP # compile the files side by side
       # The installer (ADR 0024) stays buildable: a test MSI from the driver just
       # built, then Windows Installer's ICE validation. Only a build check: the
       # payload's catalog is a placeholder (no signing in CI), so the MSI isn't

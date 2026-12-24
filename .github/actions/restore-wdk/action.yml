@@ -6,5 +6,5 @@ runs:
   using: composite
   steps:
     - name: Restore the WDK and SDK from NuGet
-      shell: pwsh
-      run: nuget restore driver/packages.config -PackagesDirectory target/nuget -NonInteractive
+      shell: bash
+      run: bash .github/actions/restore-wdk/restore.sh

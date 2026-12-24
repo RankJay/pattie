@@ -1,0 +1,21 @@
+# The Rust version in rust-toolchain.toml and no other: a toolchain nobody builds with
+# cost every job 5 to 25 s.
+name: setup-rust
+description: Install the Rust toolchain rust-toolchain.toml names
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain (the version in rust-toolchain.toml)
+      shell: bash
+      run: |
+        # GitHub's images have rustup; act's don't.
+        if ! command -v rustup > /dev/null; then
+          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -sSfL https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        fi
+        # rust-cache's key covers this variable, so it's always set the same way.
+        if [ "$RUNNER_OS" = Windows ]; then home="$USERPROFILE\\.cargo"; else home="$HOME/.cargo"; fi
+        echo "CARGO_HOME=${CARGO_HOME:-$home}" >> "$GITHUB_ENV"
+        rustup toolchain install --no-self-update
