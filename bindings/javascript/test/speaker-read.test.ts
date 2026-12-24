@@ -97,3 +97,38 @@ test('values({ signal }) yields what is played, until the signal aborts, and lea
     assert.deepEqual(chunks, [ramp(480)]);
     assert.equal(speaker.closed, false);
 });
+
+test("audio that arrives as a read is aborted is the next read's, not lost", async () => {
+    const backend = new FakeBackend();
+    using speaker = new Speaker('Agent Speaker', { [BACKEND]: backend });
+    const controller = new AbortController();
+    const aborted = speaker.read({ signal: controller.signal });
+    await sleep(20);
+
+    // The wait is in its thread: it sees the abort only at the end of its 100 ms.
+    controller.abort();
+    backend.systemWrite(speaker.id, ramp(480));
+    await assert.rejects(aborted, { name: 'AbortError' });
+    const next = speaker.readTimed({ signal: AbortSignal.timeout(5_000) });
+
+    const { data, firstAt } = await next;
+    assert.deepEqual(data, ramp(480));
+    assert.ok(firstAt !== null && firstAt <= performance.now());
+});
+
+test('audio an aborted read left keeps its place among reads at once', async () => {
+    const backend = new FakeBackend();
+    using speaker = new Speaker('Agent Speaker', { [BACKEND]: backend });
+    const controller = new AbortController();
+    const aborted = speaker.read({ signal: controller.signal });
+    const second = speaker.read({ signal: AbortSignal.timeout(5_000) });
+    await sleep(20);
+
+    controller.abort();
+    backend.systemWrite(speaker.id, ramp(480));
+    await assert.rejects(aborted, { name: 'AbortError' });
+    backend.systemWrite(speaker.id, new Float32Array(480).fill(0.5));
+
+    assert.deepEqual(await second, ramp(480));
+    assert.deepEqual(await speaker.read(), new Float32Array(480).fill(0.5));
+});

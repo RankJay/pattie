@@ -1,6 +1,8 @@
 """AsyncSpeaker: a Speaker whose reads are awaitable."""
 
+import asyncio
 from collections.abc import AsyncIterator
+from concurrent.futures import Future
 from types import TracebackType
 from typing import Self
 
@@ -31,6 +33,10 @@ class AsyncSpeaker:
             name, rate=rate, channels=channels, format=format, _backend=_backend
         )
         self._waits = _Waits()
+        # One read at a time, and the wait it's on. A read that's cancelled leaves its
+        # wait going in its thread, and the audio that one takes is the next read's.
+        self._reading = asyncio.Lock()
+        self._wait: Future[tuple[bytes, float | None]] | None = None
 
     @property
     def id(self) -> int:
@@ -59,17 +65,25 @@ class AsyncSpeaker:
 
     async def read(self) -> bytes:
         """Waits for other apps to play something, and returns it."""
-        while not (chunk := await self._waits.run(self._speaker.read, _PIECE_SECONDS)):
-            pass
-        return chunk
+        return (await self.read_timed())[0]
 
     async def read_timed(self) -> tuple[bytes, float | None]:
         """Waits for other apps to play something, and returns it with when its
         first frame was played (a ``time.perf_counter()`` time)."""
         while True:
-            data, first_at = await self._waits.run(self._speaker.read_timed, _PIECE_SECONDS)
+            data, first_at = await self._read_piece()
             if data:
                 return data, first_at
+
+    async def _read_piece(self) -> tuple[bytes, float | None]:
+        """What was played, waiting up to 100 ms for some."""
+        async with self._reading:
+            if self._wait is None:
+                self._wait = self._waits.start(self._speaker.read_timed, _PIECE_SECONDS)
+            # wait() leaves what it waits on alone when it's cancelled.
+            await asyncio.wait([asyncio.wrap_future(self._wait)])
+            wait, self._wait = self._wait, None
+            return wait.result()
 
     @property
     def clock(self) -> ClockPoint | None:
@@ -79,7 +93,7 @@ class AsyncSpeaker:
     async def __aiter__(self) -> AsyncIterator[bytes]:
         # Short waits, so the loop notices aclose() and cancellation soon.
         while not self._speaker.closed:
-            chunk = await self._waits.run(self._speaker.read, _PIECE_SECONDS)
+            chunk, _ = await self._read_piece()
             if chunk:
                 yield chunk
 

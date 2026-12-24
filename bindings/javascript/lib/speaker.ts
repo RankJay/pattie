@@ -15,6 +15,12 @@ import {
 import { type ClockPoint, clockPoint, timeOf } from './clock.js';
 import type { Stats } from './stats.js';
 
+/** What one native read took, and when its first frame was played. */
+interface Taken {
+    readonly bytes: Uint8Array;
+    readonly firstAt: number | null;
+}
+
 /** How a Speaker is made. */
 export interface SpeakerOptions<E extends Encoding = 'f32'> {
     /** The rate it runs at: 44,100, 48,000 (the default) or 96,000. */
@@ -45,6 +51,8 @@ export class Speaker<E extends Encoding = 'f32'>
     readonly #rate: number;
     readonly #channels: number;
     readonly #pending = new Set<Promise<unknown>>();
+    /** What an aborted read took after all: the next read's, oldest first. */
+    readonly #kept: Taken[] = [];
 
     /**
      * Creates the speaker; other apps list it by `name` until it's closed.
@@ -113,10 +121,25 @@ export class Speaker<E extends Encoding = 'f32'>
     }
 
     async #read(options: WaitOptions): Promise<AudioArray<E>> {
-        const { signal } = options;
-        const bytes = await cancellable(signal, (cancel) => this.#native.read(cancel));
-        signal?.throwIfAborted();
+        const { bytes } = await this.#take(options);
         return audioArray(bytes, this.#format.encoding as E);
+    }
+
+    /**
+     * What was played, waiting for some. The native wait sees an abort only at the
+     * end of its 100 ms, and may take audio until then: that is kept, not lost.
+     */
+    async #take({ signal }: WaitOptions): Promise<Taken> {
+        signal?.throwIfAborted();
+        const kept = this.#kept.shift();
+        if (kept !== undefined) return kept;
+        const timed = await cancellable(signal, (cancel) => this.#native.readTimed(cancel));
+        const firstAt = timed.firstAgeMs == null ? null : timeOf(timed.firstAgeMs);
+        const taken = { bytes: timed.data, firstAt };
+        if (taken.bytes.length > 0 && !this.closed) this.#kept.push(taken);
+        signal?.throwIfAborted();
+        // Not always what it took: a read before it may have been aborted meanwhile.
+        return this.#kept.shift() ?? taken;
     }
 
     /**
@@ -133,11 +156,8 @@ export class Speaker<E extends Encoding = 'f32'>
     async #readTimed(
         options: WaitOptions,
     ): Promise<{ data: AudioArray<E>; firstAt: number | null }> {
-        const { signal } = options;
-        const timed = await cancellable(signal, (cancel) => this.#native.readTimed(cancel));
-        const firstAt = timed.firstAgeMs == null ? null : timeOf(timed.firstAgeMs);
-        signal?.throwIfAborted();
-        return { data: audioArray(timed.data, this.#format.encoding as E), firstAt };
+        const { bytes, firstAt } = await this.#take(options);
+        return { data: audioArray(bytes, this.#format.encoding as E), firstAt };
     }
 
     /** Where the system had got to at its latest pass; null before it first ran. */
@@ -175,6 +195,7 @@ export class Speaker<E extends Encoding = 'f32'>
     /** Removes the speaker. A read in progress resolves at once, with nothing. */
     close(): void {
         this.#native.close();
+        this.#kept.length = 0;
     }
 
     /** As `close()`: what leaving a `using` block calls. */

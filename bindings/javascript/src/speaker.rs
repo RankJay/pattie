@@ -131,22 +131,9 @@ impl Speaker {
     }
 
     /// Resolves with what other apps played since the last read (bytes in this
-    /// speaker's format, up to 100 ms), waiting for some; empty once closed.
-    #[napi(ts_return_type = "Promise<Uint8Array>")]
-    pub fn read<'env>(&self, env: &'env Env, cancel: Option<&Cancel>) -> Result<Object<'env>> {
-        let shared = self.shared.clone();
-        let cancelled = Cancelled::of(cancel);
-        let asked_open = !shared.closing.load(Ordering::Acquire);
-        self.waits.promise(
-            env,
-            move || shared.read(&cancelled, asked_open),
-            |_, (bytes, _)| Ok(Uint8Array::new(bytes)),
-        )
-    }
-
-    /// As `read`, with the age of the moment the first frame returned was
-    /// played (null with nothing): the reference an echo canceller aligns the
-    /// microphone with.
+    /// speaker's format, up to 100 ms), waiting for some; empty once closed. With
+    /// the age of the moment the first frame returned was played (null with
+    /// nothing): the reference an echo canceller aligns the microphone with.
     #[napi(ts_return_type = "Promise<TimedBytes>")]
     pub fn read_timed<'env>(
         &self,
