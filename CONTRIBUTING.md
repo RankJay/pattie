@@ -102,6 +102,8 @@ bindings/python/            the Python binding (`pattie` on PyPI), built with ma
 bindings/javascript/        the Node.js binding (`@pattie/pattie` on npm), built with napi-rs
 integrations/               Python packages that put a voice agent on Pattie Devices, one folder
                             each: elevenlabs, livekit, openai-agents, pipecat, pydantic-ai
+examples/docker_demo/       example: one program creates a microphone and another records it, in
+                            one container (uses the published package; not in CI)
 examples/teams-agent/       example: a Pipecat agent in a Teams meeting, from Docker or Cloudflare
                             Containers (uses the published packages; not in CI)
 driver/                     the ACX/KMDF driver: shell sources, pattie.inf, project

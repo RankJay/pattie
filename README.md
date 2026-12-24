@@ -28,6 +28,18 @@ that talks to it over shared memory.
 > call, but the driver is only test-signed. What's left before the v0 gate is an
 > attestation-signed driver installed on a clean Windows 11 with Secure Boot on.
 
+## Try it
+
+On any computer with Docker:
+
+```bash
+docker run --rm ghcr.io/rankjay/pattie-demo
+```
+
+One program creates a microphone, another records it, and the two are compared. It all happens
+inside the container, so your own apps won't list the microphone
+([more](examples/docker_demo/README.md)).
+
 ## Install
 
 | | Package |
