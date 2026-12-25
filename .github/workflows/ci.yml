@@ -75,8 +75,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the tests
@@ -139,9 +137,6 @@ jobs:
         working-directory: bindings/javascript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        if: matrix.os == 'linux' && matrix.node == '24'
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -209,9 +204,6 @@ jobs:
         working-directory: integrations/pipecat
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        if: matrix.os == 'linux'
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -255,9 +247,6 @@ jobs:
         working-directory: integrations/elevenlabs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        if: matrix.os == 'linux'
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -302,9 +291,6 @@ jobs:
         working-directory: integrations/livekit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        if: matrix.os == 'linux'
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -353,9 +339,6 @@ jobs:
         working-directory: integrations/pydantic-ai
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        if: matrix.os == 'linux'
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -400,9 +383,6 @@ jobs:
         working-directory: integrations/openai-agents
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Start installing PipeWire (a later step waits for it)
-        if: matrix.os == 'linux'
-        run: bash "$GITHUB_WORKSPACE/.github/actions/headless-pipewire/install.sh" start
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

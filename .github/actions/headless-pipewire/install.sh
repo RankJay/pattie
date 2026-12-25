@@ -1,44 +1,32 @@
 #!/usr/bin/env bash
-# Installs PipeWire and WirePlumber on the runner (12 to 20 s, nearly all of it waiting
-# for downloads). `start`, early in a job, does it behind the steps that follow; `wait`
-# ends when it's done, and does it there and then if nothing started it.
+# Installs PipeWire and WirePlumber on the runner from the packages in the folder given:
+# action.yml caches it. If it's empty, or its packages don't fit, downloads them there.
 set -euo pipefail
-out=${RUNNER_TEMP:?}/pipewire-install
+debs=${1:?the folder the packages are kept in}
+mirrors=/etc/apt/apt-mirrors.txt
+limit=45
 
-install() {
-  # Ubuntu's mirrors sometimes answer 503: retry each download, then the whole install.
+# dpkg, not apt: given a file, apt still fetches the same package from the mirror.
+install() { sudo dpkg --install "$debs"/*.deb > /dev/null; }
+
+download() {
+  # The time limit: Ubuntu's mirror on Azure sometimes takes minutes (335 s, 2026-12-24).
   # No recommends (pipewire-pulse and more): fewer downloads, none of them needed.
-  # needrestart would look for services to restart: 2 s, for a machine soon thrown away.
-  local attempt
-  for attempt in 1 2 3; do
-    sudo apt-get -o Acquire::Retries=5 -o DPkg::Lock::Timeout=120 update -qq &&
-      sudo NEEDRESTART_SUSPEND=1 apt-get -o Acquire::Retries=5 -o DPkg::Lock::Timeout=120 \
-        install -y -qq --no-install-recommends pipewire pipewire-bin wireplumber dbus &&
-      return
-    [ "$attempt" = 3 ] || sleep 15
-  done
-  return 1
+  sudo apt-get clean &&
+    sudo timeout "$limit" apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=30 update -qq &&
+    sudo timeout "$limit" apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=30 install \
+      -y -qq --no-install-recommends --download-only pipewire pipewire-bin wireplumber dbus &&
+    rm -rf "$debs" && mkdir -p "$debs" && cp /var/cache/apt/archives/*.deb "$debs"
 }
 
-case ${1:-} in
-  start)
-    nohup bash "$0" run > "$out.log" 2>&1 < /dev/null &
-    echo $! > "$out.pid"
-    ;;
-  run)
-    install && touch "$out.done"
-    ;;
-  wait)
-    if [ ! -e "$out.pid" ]; then
-      install
-      exit
-    fi
-    while kill -0 "$(cat "$out.pid")" 2> /dev/null; do sleep 0.2; done
-    cat "$out.log"
-    [ -e "$out.done" ] || { echo 'Installing PipeWire failed' >&2; exit 1; }
-    ;;
-  *)
-    echo "usage: $0 start|run|wait" >&2
-    exit 2
-    ;;
-esac
+if compgen -G "$debs/*.deb" > /dev/null; then
+  install && exit
+  echo "The cached packages don't fit this runner: downloading them again"
+fi
+for attempt in 1 2 3; do
+  download && install && exit
+  echo "Attempt $attempt failed"
+  # The runner's list of mirrors has Azure's first: go on without it.
+  [ ! -e "$mirrors" ] || sudo sed -i '/azure/d' "$mirrors"
+done
+exit 1

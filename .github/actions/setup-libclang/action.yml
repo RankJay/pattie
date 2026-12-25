@@ -14,9 +14,13 @@ runs:
         if (-not (Test-Path (Join-Path $dir 'libclang.dll'))) { $dir = 'C:\Program Files\LLVM\bin' }
         "LIBCLANG_PATH=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
     # act maps the Windows job onto an Ubuntu image (-P), so runner.os is Linux there too.
-    - name: Install clang and libclang, and point bindgen at it
+    # GitHub's image has both already; act's has neither.
+    - name: Point bindgen at clang's libclang
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update -qq && sudo apt-get install -y -qq clang libclang-dev
-        echo "LIBCLANG_PATH=$(dirname "$(printf '%s\n' /usr/lib/llvm-*/lib/libclang.so* | sort -V | tail -1)")" >> "$GITHUB_ENV"
+        newest() { compgen -G '/usr/lib/llvm-*/lib/libclang.so*' | sort -V | tail -1; }
+        if ! command -v clang > /dev/null || [ -z "$(newest)" ]; then
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang libclang-dev
+        fi
+        echo "LIBCLANG_PATH=$(dirname "$(newest)")" | tee -a "$GITHUB_ENV"
