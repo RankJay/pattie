@@ -49,7 +49,12 @@ class Microphone:
         """Writes `data` (in this microphone's format) at the pace listeners take it,
         blocking until all of it is in, so nothing is dropped. Returns how many of
         the microphone's frames went in: all of them, unless `timeout` (seconds)
-        ran out or the microphone was closed from another thread meanwhile."""
+        ran out or the microphone was closed from another thread meanwhile.
+
+        A frame split between two writes is joined. After a write that `timeout` (or
+        Ctrl+C) cut short, the next one is new audio, from its first byte. To write the
+        rest again, start at the first frame that didn't go in; the count says which
+        only if `format` has the microphone's own rate."""
     def write_nowait(self, data: Buffer) -> int:
         """Writes what fits right now without waiting; the rest is dropped and
         counted as Overflow (and logged, or raised with strict=True). Returns how

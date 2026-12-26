@@ -76,6 +76,11 @@ impl Microphone {
     /// blocking until all of it is in, so nothing is dropped. Returns how many of
     /// the microphone's frames went in: all of them, unless `timeout` (seconds)
     /// ran out or the microphone was closed from another thread meanwhile.
+    ///
+    /// A frame split between two writes is joined. After a write that `timeout` (or
+    /// Ctrl+C) cut short, the next one is new audio, from its first byte. To write the
+    /// rest again, start at the first frame that didn't go in; the count says which
+    /// only if `format` has the microphone's own rate.
     #[pyo3(signature = (data, timeout = None))]
     fn write(
         &self,
@@ -85,27 +90,10 @@ impl Microphone {
     ) -> PyResult<usize> {
         let deadline = deadline(timeout)?;
         let mut writing = lock(py, &self.writing);
-        let samples = writing.convert_input(py, data)?;
+        let samples = self.samples(py, &mut writing, data)?;
         let before = self.device_stats(py)?;
-        let writer = self.writer(py, &mut writing)?;
-        // Whole frames only: the input keeps a frame split across calls.
         let channels = usize::from(self.device_format.channels);
-        let frames = samples.len() / channels;
-        let mut written = 0;
-        loop {
-            let rest = &samples[written * channels..];
-            let piece = piece_end(deadline);
-            written += py
-                .detach(|| writer.write_paced(rest, piece))
-                .map_err(to_py)?;
-            if written == frames
-                || self.closing.load(Ordering::Acquire)
-                || Instant::now() >= deadline
-            {
-                break;
-            }
-            py.check_signals()?;
-        }
+        let written = writing.write_paced(py, &samples, channels, deadline, &self.closing)?;
         // close() waits for `writing`, so the Device is still here.
         self.watch
             .check(py, before, self.device_stats(py)?, "write()")?;
@@ -117,7 +105,7 @@ impl Microphone {
     /// many of the microphone's frames went in.
     fn write_nowait(&self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<usize> {
         let mut writing = lock(py, &self.writing);
-        let samples = writing.convert_input(py, data)?;
+        let samples = self.samples(py, &mut writing, data)?;
         let before = self.device_stats(py)?;
         let written = self
             .writer(py, &mut writing)?

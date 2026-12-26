@@ -1,11 +1,11 @@
 """AsyncMicrophone: a Microphone whose writes and waits are awaitable."""
 
-import asyncio
 from collections.abc import Buffer
 from types import TracebackType
 from typing import Self
 
 from pattie._native import (
+    AlreadyTaken,
     AudioFormat,
     ClockPoint,
     Converter,
@@ -16,6 +16,7 @@ from pattie._native import (
 )
 from pattie.aio.pieces import _PIECE_SECONDS, _Waits
 from pattie.aio.playout import AsyncPlayout
+from pattie.aio.turns import _Turns
 
 # One float sample, in bytes: a frame of the Microphone below is one per channel.
 _SAMPLE_BYTES = 4
@@ -37,9 +38,9 @@ class AsyncMicrophone:
         # The microphone below takes the Device's own format; this class converts
         # first. Then a write cut short by its 100 ms wait says exactly which
         # bytes went in, and the next wait carries on from there.
-        device = AudioFormat(rate, "f32", channels=channels)
-        self._format = format or device
-        self._input = Converter(self._format, device)
+        self._device_format = AudioFormat(rate, "f32", channels=channels)
+        self._format = format or self._device_format
+        self._input = Converter(self._format, self._device_format)
         self._frame_bytes = _SAMPLE_BYTES * channels
         # What is converted at once, and the most one wait is handed: twice what
         # it can play in its 100 ms. Converting all of a long reply first would
@@ -53,7 +54,7 @@ class AsyncMicrophone:
         self._waits = _Waits()
         # One write at a time, in the order they were called: each goes in a piece at
         # a time, and two at once took turns, piece by piece.
-        self._writing = asyncio.Lock()
+        self._writing = _Turns(self._start_clean)
 
     @property
     def id(self) -> int:
@@ -93,7 +94,13 @@ class AsyncMicrophone:
     async def write(self, data: Buffer) -> int:
         """Writes ``data`` at the pace listeners take it, without blocking the
         event loop. Returns how many of the microphone's frames went in. Writes at
-        once (a task per chunk, say) go in one after the other, in order."""
+        once (a task per chunk, say) go in one after the other, in order.
+
+        A frame split between two writes is joined. After a cancelled write, the next
+        one is new audio, from its first byte: the rest of a frame left from before
+        would be heard as noise. The microphone can't see the cancel of a task that
+        hasn't started, or one that ``write_nowait()`` follows without an ``await``:
+        a frame split before those stays."""
         # The caller may change or free anything but bytes while this waits.
         audio = memoryview(data if isinstance(data, bytes) else _audio_bytes(data))
         total = 0
@@ -109,13 +116,24 @@ class AsyncMicrophone:
 
     def write_nowait(self, data: Buffer) -> int:
         """Writes what fits right now; the rest is dropped (and logged). Never waits."""
-        return self._mic.write_nowait(self._input.convert(data))
+        self._writing.clean = False
+        samples = self._input.convert(data)
+        try:
+            return self._mic.write_nowait(samples)
+        except AlreadyTaken:
+            self._start_clean()
+            raise
+
+    def _start_clean(self) -> None:
+        """Forgets the audio converted so far: a part of a frame, and what resampling
+        remembers. What is written next is heard as on a new microphone."""
+        self._input = Converter(self._format, self._device_format)
 
     async def wait_for_playout(self) -> None:
         """Waits until listeners have taken everything written so far, a write()
         still in progress included."""
-        async with self._writing:
-            pass  # not held while waiting: a later write needn't wait for silence
+        # Takes no turn, so a later write needn't wait for silence.
+        await self._writing.wait()
         while not await self._waits.run(self._mic.wait_for_playout, _PIECE_SECONDS):
             pass
 
