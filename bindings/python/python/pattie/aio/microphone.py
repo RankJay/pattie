@@ -1,5 +1,6 @@
 """AsyncMicrophone: a Microphone whose writes and waits are awaitable."""
 
+import asyncio
 from collections.abc import Buffer
 from types import TracebackType
 from typing import Self
@@ -104,15 +105,30 @@ class AsyncMicrophone:
         # The caller may change or free anything but bytes while this waits.
         audio = memoryview(data if isinstance(data, bytes) else _audio_bytes(data))
         total = 0
+        waited = False
         async with self._writing:
             for start in range(0, len(audio), self._piece_bytes):
                 samples = memoryview(self._input.convert(audio[start : start + self._piece_bytes]))
-                written = 0
+                # A write that has waited is ahead of its listeners: the rest waits too.
+                written = 0 if waited else self._write_now(samples)
                 while written * self._frame_bytes < len(samples):
                     rest = samples[written * self._frame_bytes :]
                     written += await self._waits.run(self._mic.write, rest, _PIECE_SECONDS)
+                    waited = True
                 total += written
+            if total and not waited:
+                # An app that writes in a loop, and is slower than its listeners, never
+                # has to wait: without this its other tasks, and a cancel, never got a
+                # turn. Still in this write's turn, so that a cancel here counts as one.
+                await asyncio.sleep(0)
         return total
+
+    def _write_now(self, samples: memoryview) -> int:
+        """Writes what fits without waiting, which needs no thread: going to one and
+        back takes over ten times as long as the write. Returns how many frames went in."""
+        if not samples or self._waits.any_running:
+            return 0
+        return self._mic.write(samples, 0)
 
     def write_nowait(self, data: Buffer) -> int:
         """Writes what fits right now; the rest is dropped (and logged). Never waits."""
