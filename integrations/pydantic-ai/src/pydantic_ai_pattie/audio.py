@@ -16,6 +16,10 @@ _DEVICE = pattie.AudioFormat(48_000, "f32")
 _CHUNK_SECONDS = 0.1  # per send_audio chunk, as Pydantic AI suggests
 _READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
 _SILENCE_AFTER = 0.05  # longer than a system packet; see _read
+# Time missing just before sound counts as silence from here on: the process stood still
+# (`docker pause`, a debugger, a sleeping Windows PC; Linux's clock stops in its sleep).
+# Less is a reader that came late, and silence would cut holes in the sound.
+_STOOD_STILL = 1.0
 _WRITE_SECONDS = 0.05  # how long one wait for the listeners lasts
 _PIECE_SECONDS = 0.2  # how much of the model's voice is converted at a time
 
@@ -98,7 +102,8 @@ class PattieRealtimeAudio:
         the sound); then the silence starts where the audio stopped, keeping real time."""
         chunk_bytes = round(model.rate * _CHUNK_SECONDS) * model.frame_bytes
         frame_bytes = model.frame_bytes
-        pending = b""
+        silent_chunk = bytes(chunk_bytes)
+        pending = b""  # always less than a chunk when the Speaker is read
         last_audio = time.monotonic()
         silence_from = last_audio  # where silence starts, once it counts
         while not stop.is_set():
@@ -108,13 +113,25 @@ class PattieRealtimeAudio:
                 hand_over(None)
                 return
             now = time.monotonic()
-            if played:
-                pending += converter.convert(played)
-                last_audio = silence_from = now
-            elif now - last_audio >= _SILENCE_AFTER:
-                frames = round((now - silence_from) * model.rate)
-                pending += bytes(frames * frame_bytes)
+            sound = converter.convert(played) if played else b""
+            began = now - len(sound) / chunk_bytes * _CHUNK_SECONDS  # `sound`, if any
+            quiet = not played and now - last_audio >= _SILENCE_AFTER
+            if quiet or began - silence_from >= _STOOD_STILL:
+                frames = round((began - silence_from) * model.rate)
                 silence_from += frames / model.rate
+                silence = frames * frame_bytes
+                # Each chunk goes as it's made: a process that stood still for minutes has
+                # thousands due, and once kept them all in `pending`, copied for every chunk.
+                while len(pending) + silence >= chunk_bytes:
+                    if stop.is_set():
+                        return
+                    silence -= chunk_bytes - len(pending)
+                    chunk, pending = pending + silent_chunk[len(pending) :], b""
+                    hand_over(chunk)
+                pending += bytes(silence)
+            if played:
+                pending += sound
+                last_audio = silence_from = now
             while len(pending) >= chunk_bytes:
                 chunk, pending = pending[:chunk_bytes], pending[chunk_bytes:]
                 hand_over(chunk)
