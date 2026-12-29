@@ -1,21 +1,13 @@
 /* A Device's Ring: attach, read, write, skip stale audio, publish Clock points (ADR 0007). */
 #include "pattie_core.h"
 #include "atomic.h"
+#include "samples.h"
 
 _Static_assert(sizeof(pattie_ring_header) == 192, "Ring header is three cache lines");
 _Static_assert(PATTIE_RING_MAX_BYTES == sizeof(pattie_ring_header) + PATTIE_RING_MAX_FRAMES *
                                                                          PATTIE_RING_MAX_CHANNELS *
                                                                          sizeof(float),
                "PATTIE_RING_MAX_BYTES matches the largest valid Ring");
-
-/*
- * Samples are only ever copied, never computed on, so they move as raw 32-bit
- * patterns. That keeps every floating-point instruction out of the driver: no
- * FPU state to worry about at raised IRQL, and no _fltused on x64. Silence is
- * all-zero bits, which is exactly 0.0f.
- */
-_Static_assert(sizeof(float) == sizeof(uint32_t), "samples are 32-bit");
-typedef uint32_t sample_bits;
 
 pattie_status pattie_ring_attach(pattie_ring *ring, void *memory, size_t memory_len)
 {
@@ -170,32 +162,10 @@ uint32_t pattie_ring_sample_rate(const pattie_ring *ring)
     return ring->sample_rate;
 }
 
-/*
- * `count` frames from counter `position` lie in at most two runs: from sample
- * `*first` to the end of the frames area, then on from its start. Returns the
- * first run's frames. A mask, as the capacity is a power of two (checked at
- * attach): a division per frame was most of a Pass's cost.
- */
+/* Where `count` frames from counter `position` lie in this Ring (frame_runs). */
 static uint32_t ring_runs(const pattie_ring *ring, uint64_t position, uint32_t count, size_t *first)
 {
-    uint32_t slot = (uint32_t)(position & (uint64_t)(ring->capacity_frames - 1u));
-    uint32_t to_end = ring->capacity_frames - slot;
-
-    *first = (size_t)slot * ring->channels;
-    return count < to_end ? count : to_end;
-}
-
-/*
- * Each copy moves whole frames: `count` frames are `count * channels` samples,
- * interleaved, in the caller's buffer and in the Ring alike. Each run is a plain
- * loop over contiguous samples. The caller's buffer and the Ring never overlap
- * (restrict) and the length is fixed on entry, so compilers make it a block copy.
- */
-static void copy_run(sample_bits *restrict to, const sample_bits *restrict from, size_t samples)
-{
-    for (size_t i = 0; i < samples; i++) {
-        to[i] = from[i];
-    }
+    return frame_runs(position, count, ring->capacity_frames, ring->channels, first);
 }
 
 void pattie_ring_read(pattie_ring *ring, float *dst, uint32_t count)

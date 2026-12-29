@@ -1,5 +1,5 @@
 //! The app's side of a Ring: memory the SDK allocates and the driver pins
-//! (ADR 0006, ADR 0007).
+//! (ADR 0006, ADR 0007), or memory the system side lends (ADR 0032).
 
 use crate::Error;
 use crate::abi::RingHeader;
@@ -9,19 +9,32 @@ use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
 
 mod counts;
+mod lent_memory;
 mod transfer;
+
+pub use lent_memory::LentMemory;
 
 /// Zeroed, 64-byte-aligned Ring memory (each counter's cache line stays its own).
 pub(crate) struct RingMemory {
     ptr: NonNull<u8>,
-    layout: Layout,
+    /// The header and its frames, whatever more the memory holds.
+    bytes: usize,
+    source: Source,
+}
+
+/// Where a Ring's memory came from, and so how it goes back.
+enum Source {
+    Allocated(Layout),
+    /// Given back when dropped.
+    Lent(#[expect(dead_code, reason = "held for its drop")] Box<dyn LentMemory>),
 }
 
 // SAFETY: the memory is plain bytes owned by this value; moving it between threads
-// moves only the pointer.
+// moves only the pointer, and lent memory's owner, which is `Send`.
 unsafe impl Send for RingMemory {}
 // SAFETY: shared access goes through the header's atomic counters and the Ring
-// protocol (one writer, one reader, each touching only its own side's frames).
+// protocol (one writer, one reader, each touching only its own side's frames), and
+// lent memory's owner is `Sync`.
 unsafe impl Sync for RingMemory {}
 
 impl RingMemory {
@@ -39,23 +52,34 @@ impl RingMemory {
         sample_rate: u32,
         channels: u16,
     ) -> Result<Self, Error> {
-        let samples = capacity_frames as usize * usize::from(channels.max(1));
-        let bytes = size_of::<RingHeader>() + samples * size_of::<f32>();
+        let bytes = Self::bytes_for(capacity_frames, channels);
         let layout = Layout::from_size_align(bytes, 64).map_err(|_| Error::BadBufferSize)?;
         // SAFETY: the layout has a non-zero size (the header alone is 192 bytes).
         let raw = unsafe { alloc_zeroed(layout) };
         let Some(ptr) = NonNull::new(raw) else {
             handle_alloc_error(layout)
         };
-        let ring = RingMemory { ptr, layout };
-        // SAFETY: freshly allocated, aligned, and large enough for the header;
-        // written once, before the driver ever sees the Ring, and nothing else
+        let source = Source::Allocated(layout);
+        let ring = RingMemory { ptr, bytes, source };
+        Ok(ring.with_header(capacity_frames, sample_rate, channels))
+    }
+
+    /// What a Ring of that size takes: its header, then its frames.
+    pub(crate) fn bytes_for(capacity_frames: u32, channels: u16) -> usize {
+        let samples = capacity_frames as usize * usize::from(channels.max(1));
+        size_of::<RingHeader>() + samples * size_of::<f32>()
+    }
+
+    /// Fills in the header of a new Ring.
+    fn with_header(self, capacity_frames: u32, sample_rate: u32, channels: u16) -> Self {
+        // SAFETY: new zeroed memory, aligned, and large enough for the header;
+        // written once, before the system side sees the Ring, and nothing else
         // refers to it yet.
-        let header = unsafe { &mut *ring.header() };
+        let header = unsafe { &mut *self.header() };
         header.capacity_frames = capacity_frames;
         header.sample_rate = sample_rate;
         header.channels = channels.max(1);
-        Ok(ring)
+        self
     }
 
     /// Where frame counter `position` falls in the frames area, as a frame index.
@@ -83,7 +107,7 @@ impl RingMemory {
 
     /// Samples in each frame.
     pub(crate) fn channels(&self) -> usize {
-        // SAFETY: written once in `with_format`, before the driver saw the Ring.
+        // SAFETY: written once in `with_header`, before the system side saw the Ring.
         usize::from(unsafe { (*self.header()).channels })
     }
 
@@ -92,7 +116,7 @@ impl RingMemory {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.layout.size()
+        self.bytes
     }
 
     pub(crate) fn header(&self) -> *mut RingHeader {
@@ -101,7 +125,7 @@ impl RingMemory {
 
     /// Frames the Ring holds at most.
     pub(crate) fn capacity(&self) -> u64 {
-        // SAFETY: written once in `with_format`, before the driver ever saw the Ring.
+        // SAFETY: written once in `with_header`, before the system side saw the Ring.
         unsafe { (*self.header()).capacity_frames as u64 }
     }
 
@@ -144,8 +168,10 @@ impl RingMemory {
 
 impl Drop for RingMemory {
     fn drop(&mut self) {
-        // SAFETY: allocated in `new` with this layout.
-        unsafe { dealloc(self.ptr.as_ptr(), self.layout) };
+        if let Source::Allocated(layout) = self.source {
+            // SAFETY: allocated in `with_format` with this layout.
+            unsafe { dealloc(self.ptr.as_ptr(), layout) };
+        }
     }
 }
 

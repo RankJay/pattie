@@ -2,10 +2,11 @@
 //! through the public API only. Each test runs against the In-process core with
 //! test-driven nodes (`FakeBackend`) on every OS: the C core and the control path
 //! the Linux backend uses, which plays the Windows driver's part in-process
-//! (ADR 0018). The Windows driver
-//! itself is checked in the test VM.
+//! (ADR 0018). It runs once more with connections that lend the Ring's memory, as
+//! macOS's will (ADR 0032). The Windows driver itself is checked in the test VM.
 
-use pattie::backend::Backend;
+use lending::LendingBackend;
+use pattie::backend::{Backend, FakeBackend};
 use pattie::{Device, DeviceBuilder, Kind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +22,7 @@ trait BackendUnderTest: Sync {
     fn system_write(&self, device_id: u32, samples: &[f32]) -> bool;
 }
 
-impl BackendUnderTest for pattie::backend::FakeBackend {
+impl BackendUnderTest for FakeBackend {
     fn backend(&self) -> Arc<dyn Backend> {
         self.backend()
     }
@@ -33,13 +34,39 @@ impl BackendUnderTest for pattie::backend::FakeBackend {
     }
 }
 
+/// The Fake backend, reached through connections that lend the Ring's memory.
+struct FakeWithLentRings {
+    fake: FakeBackend,
+    lending: Arc<LendingBackend>,
+}
+
+impl FakeWithLentRings {
+    fn new() -> FakeWithLentRings {
+        let fake = FakeBackend::new().unwrap();
+        let lending = LendingBackend::new(fake.backend(), Ok(usize::MAX));
+        FakeWithLentRings { fake, lending }
+    }
+}
+
+impl BackendUnderTest for FakeWithLentRings {
+    fn backend(&self) -> Arc<dyn Backend> {
+        self.lending.clone()
+    }
+    fn system_read(&self, device_id: u32, count: usize) -> Option<Vec<f32>> {
+        self.fake.system_read(device_id, count)
+    }
+    fn system_write(&self, device_id: u32, samples: &[f32]) -> bool {
+        self.fake.system_write(device_id, samples)
+    }
+}
+
 /// A builder wired to `backend`.
 fn builder(backend: &dyn BackendUnderTest) -> DeviceBuilder {
     Device::builder().backend(backend.backend())
 }
 
-/// One `#[test]` per contract test and backend: `<topic>::host::<name>`. Each topic
-/// file calls it for its own tests. A new backend (macOS) adds its own module here.
+/// One `#[test]` per contract test and backend: `<topic>::<backend>::<name>`. Each
+/// topic file calls it for its own tests. A new backend adds its own module here.
 macro_rules! contract_suite {
     ($($test:ident),* $(,)?) => {
         mod host {
@@ -50,8 +77,19 @@ macro_rules! contract_suite {
                 }
             )*
         }
+        mod lent_memory {
+            $(
+                #[test]
+                fn $test() {
+                    super::$test(&crate::FakeWithLentRings::new());
+                }
+            )*
+        }
     };
 }
+
+#[path = "../lent_ring/lending.rs"]
+mod lending;
 
 mod access;
 mod clock;

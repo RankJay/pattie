@@ -16,6 +16,7 @@ use proptest::prelude::*;
 
 use std::collections::VecDeque;
 
+mod resume_rules;
 mod ring_rules;
 
 /// Ring sizes to try: the smallest allowed, and one more.

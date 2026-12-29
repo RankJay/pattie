@@ -189,6 +189,34 @@ void pattie_ring_write_pcm16(pattie_ring *ring, const int16_t *src, uint32_t cou
  */
 uint64_t pattie_ring_skip_stale(pattie_ring *ring, uint32_t keep_frames);
 
+/*
+ * The Recording buffer (ADR 0032). On macOS every app recording a Microphone asks for its
+ * audio itself, by sample time, but a Ring has one reader. Each moment is taken from the Ring
+ * once, when the first app asks for it, and the others copy it from here. One recording runs
+ * from the first app that starts to the last that stops. The shell calls these one at a time.
+ */
+#define PATTIE_RECORDING_FRAMES 16384u /* kept for apps that ask late; a power of two */
+
+typedef struct pattie_recording {
+    float *frames;  /* the shell's: PATTIE_RECORDING_FRAMES frames of the Ring's channels */
+    uint64_t start; /* the sample time recording last began from: its start, or a long pause */
+    uint64_t end;   /* one past the newest frame taken from the Ring */
+    bool running;   /* an app has asked for audio since the recording started */
+} pattie_recording;
+
+/* A recording starts: the first app to read decides where its sample time begins. */
+void pattie_recording_start(pattie_recording *recording, float *frames);
+
+/*
+ * The `count` frames at `sample_time` of the recording of `ring`, for one app. The first read
+ * skips stale audio (pattie_ring_skip_stale). So does one after a long pause: more than the
+ * Ring or the Recording buffer holds. Frames the app was late with are silence for every
+ * recorder, and one Gap. Frames from before `start`, or too old to be kept, are silence too,
+ * but no Gap. A time below zero is one cast from a signed number.
+ */
+void pattie_recording_read(pattie_recording *recording, pattie_ring *ring, uint64_t sample_time,
+                           float *dst, uint32_t count);
+
 /* The driver side's loss totals so far: Gap (Microphone) and Overflow (Speaker). */
 void pattie_ring_losses(const pattie_ring *ring, uint64_t *gap_frames, uint64_t *overflow_frames);
 
@@ -210,6 +238,23 @@ uint64_t pattie_clock_ns(uint64_t ticks, uint64_t tick_hz);
  * reaches `frames`. The shell schedules packet completions with it.
  */
 uint64_t pattie_clock_ticks_for(uint64_t frames, uint64_t tick_hz, uint32_t sample_rate);
+
+/*
+ * The clock, zero points: a frame at which a period of `period_frames` began, and its ticks.
+ */
+typedef struct pattie_clock_zero {
+    uint64_t frames;
+    uint64_t ticks;
+} pattie_clock_zero;
+
+/*
+ * The latest one at `now_ticks`, for a clock started at `start_ticks`: what macOS asks a
+ * Device for (GetZeroTimeStamp). Worked out from the start each time, so a call that comes
+ * late skips the periods it missed. `now_ticks` is not before the start; a period is 1 or more.
+ */
+pattie_clock_zero pattie_clock_latest_zero(uint64_t start_ticks, uint64_t now_ticks,
+                                           uint64_t tick_hz, uint32_t sample_rate,
+                                           uint32_t period_frames);
 
 /*
  * The clock, scheduling: when the pass completing packet `packets_done + 1` is due

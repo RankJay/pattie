@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)] // pure logic: the compiler guarantees no unsafe here
 
+use super::LentMemory;
 use crate::Error;
 
 /// Something that can open Owner connections to a driver.
@@ -30,4 +31,12 @@ pub trait Connection: Send {
     /// Sends one IOCTL exactly as the Windows driver receives it. Returns how many
     /// bytes were written to `output` (reply envelope, then the command's reply).
     fn send(&mut self, code: u32, input: &[u8], output: &mut [u8]) -> Result<usize, Error>;
+
+    /// Memory for the Ring of the Device this connection creates next, at least
+    /// `bytes` long, from a system side that shares its own (macOS, ADR 0032).
+    /// `None`: the SDK allocates it (ADR 0006).
+    fn lend_ring_memory(&mut self, bytes: usize) -> Result<Option<Box<dyn LentMemory>>, Error> {
+        let _ = bytes;
+        Ok(None)
+    }
 }

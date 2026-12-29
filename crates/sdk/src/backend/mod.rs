@@ -14,6 +14,7 @@ mod traits;
 #[cfg(windows)]
 pub(crate) mod windows;
 
+pub use crate::ring::LentMemory;
 pub use traits::{Backend, Connection};
 
 /// The Fake backend: the In-process core with nodes the test drives (every OS; outside

@@ -67,11 +67,12 @@ impl DeviceBuilder {
         };
         // The Backend's lead is set at 48 kHz; the same time at this Device's rate.
         let lead_frames = (u64::from(backend.lead_frames()) * u64::from(rate)).div_ceil(48_000);
-        // Before the session, so that a failed create, as `Inner`, closes the
-        // session while the Ring and the doorbell it was given still exist.
-        let ring = RingMemory::with_format(self.buffer_frames, rate, channels)?;
+        // Declared before the session, so that a failed create, as `Inner`, closes
+        // the session while the Ring and the doorbell it was given still exist.
+        let ring;
         let doorbell = Doorbell::new()?;
         let mut session = Owner::open(backend.as_ref())?;
+        ring = session.new_ring(self.buffer_frames, rate, channels)?;
         let id = session.create_device(self.kind.abi(), &self.name, &ring, doorbell.raw())?;
 
         Ok(Device {

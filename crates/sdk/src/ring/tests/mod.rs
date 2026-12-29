@@ -57,6 +57,16 @@ fn a_new_ring_is_aligned_zeroed_and_knows_its_capacity() {
 }
 
 #[test]
+fn a_new_rings_header_holds_its_format() {
+    let ring = RingMemory::with_format(256, 96_000, 2).unwrap();
+
+    // SAFETY: the header is initialised and only this thread uses the Ring.
+    let header = unsafe { &*ring.header() };
+
+    assert_eq!((header.sample_rate, header.channels), (96_000, 2));
+}
+
+#[test]
 fn microphone_audio_wraps_around_the_end_in_order() {
     let ring = RingMemory::new(64).unwrap();
     assert_eq!(ring.write(&ramp(0, 50)), 50);

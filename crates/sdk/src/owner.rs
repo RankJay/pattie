@@ -9,13 +9,16 @@ use crate::abi::{
     self, CreateDeviceReply, CreateDeviceRequest, HelloReply, HelloRequest, ReplyEnvelope,
 };
 use crate::backend::{Backend, Connection};
-use crate::ring::RingMemory;
+use crate::ring::{LentMemory, RingMemory};
 use std::mem::size_of;
 
 /// One open handle on a Backend: one Owner. Dropping it closes the handle, and the
 /// Backend removes the Devices this Owner created (ADR 0005).
 pub(crate) struct Owner {
+    // Field order matters: the connection closes before memory it lent is given back.
     connection: Box<dyn Connection>,
+    /// Memory the connection lent that was too small for the Ring.
+    refused: Option<Box<dyn LentMemory>>,
     /// The ABI minor both sides speak: the lower of the SDK's and the driver's
     /// (ADR 0003). Nothing depends on it at 1.0; the first command added in a later
     /// minor checks it.
@@ -44,7 +47,30 @@ impl Owner {
             reason = "the SDK's minor is 0 at ABI 1.0; from 1.1 on this picks the lower one"
         )]
         let minor = reply.minor.min(abi::ABI_MINOR);
-        Ok(Owner { connection, minor })
+        Ok(Owner {
+            connection,
+            refused: None,
+            minor,
+        })
+    }
+
+    /// The Ring for the Device created next, in memory the connection lends if it
+    /// has its own, else allocated here.
+    pub(crate) fn new_ring(
+        &mut self,
+        capacity_frames: u32,
+        sample_rate: u32,
+        channels: u16,
+    ) -> Result<RingMemory, Error> {
+        let bytes = RingMemory::bytes_for(capacity_frames, channels);
+        match self.connection.lend_ring_memory(bytes)? {
+            Some(lent) => RingMemory::in_lent(lent, capacity_frames, sample_rate, channels)
+                .map_err(|lent| {
+                    self.refused = Some(lent);
+                    Error::Protocol(abi::ERR_BAD_RING)
+                }),
+            None => RingMemory::with_format(capacity_frames, sample_rate, channels),
+        }
     }
 
     /// Creates a Device of `kind` (`abi::KIND_*`) named `name`, its audio in

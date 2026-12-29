@@ -4,6 +4,8 @@ use pattie_conformance::ffi::{
     pattie_clock_frames, pattie_clock_next_pass, pattie_clock_ns, pattie_clock_ticks_for,
 };
 
+mod zero_points;
+
 const QPC_HZ: u64 = 10_000_000; // the usual Windows performance-counter rate
 
 #[test]

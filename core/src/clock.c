@@ -33,6 +33,18 @@ uint64_t pattie_clock_ticks_for(uint64_t frames, uint64_t tick_hz, uint32_t samp
     return seconds * tick_hz + (remainder * tick_hz + sample_rate - 1) / sample_rate;
 }
 
+pattie_clock_zero pattie_clock_latest_zero(uint64_t start_ticks, uint64_t now_ticks,
+                                           uint64_t tick_hz, uint32_t sample_rate,
+                                           uint32_t period_frames)
+{
+    uint64_t frames = pattie_clock_frames(start_ticks, now_ticks, tick_hz, sample_rate);
+    pattie_clock_zero zero;
+
+    zero.frames = frames - frames % period_frames;
+    zero.ticks = start_ticks + pattie_clock_ticks_for(zero.frames, tick_hz, sample_rate);
+    return zero;
+}
+
 bool pattie_clock_next_pass(uint64_t *start_ticks, uint64_t packets_done, uint32_t packet_frames,
                             uint32_t max_behind, uint64_t now_ticks, uint64_t tick_hz,
                             uint32_t sample_rate, uint64_t *due_ticks)

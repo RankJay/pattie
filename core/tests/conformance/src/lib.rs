@@ -11,11 +11,13 @@ pub mod ffi {
 }
 
 mod harness;
+mod recording;
 mod ring;
 mod ring_memory;
 
 pub use harness::{DEFAULT_RING_FRAMES, DeviceInfo, Harness, LiveDevice};
 pub use harness::{OwnerRef, create_device_request, stable_id};
+pub use recording::Recording;
 pub use ring::{Ring, RingCounters};
 pub use ring_memory::RingMemory;
 use std::mem::size_of;
