@@ -124,6 +124,15 @@ impl Resampler {
         self.branch = 0;
     }
 
+    /// How many outputs the next `inputs` samples complete.
+    fn outputs_for(&self, inputs: usize) -> usize {
+        // From the next output's newest input on: `up` steps for each input, and
+        // an output every `down` of them.
+        let inputs = (self.taps - 1 + inputs).saturating_sub(self.at) as u64;
+        let steps = (inputs * self.up).saturating_sub(self.branch);
+        usize::try_from(steps.div_ceil(self.down)).unwrap_or(0)
+    }
+
     /// Appends to `output` the outputs `input` completes: every output whose
     /// position is now covered.
     fn process_into(&mut self, input: &[f32], output: &mut Vec<f32>) {

@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Converter, Microphone, PattieError, Speaker } from '@pattie/pattie';
 import { BACKEND, FakeBackend, sdkError } from '#testing';
 
-import { pullInBackground, ramp } from './system.ts';
+import { collectGarbage, pullInBackground, ramp } from './system.ts';
 
 test('a LiveWriter takes audio as it arrives, never waits, and reports its jitter buffer', async () => {
     const backend = new FakeBackend();
@@ -142,6 +142,21 @@ test(
         assert.ok(process.memoryUsage().arrayBuffers - before >= second.byteLength);
     },
 );
+
+test("a Converter doesn't keep the memory of a long call", async () => {
+    const converter = new Converter(
+        { rate: 48_000, encoding: 'pcm16' },
+        { rate: 48_000, encoding: 'f32' },
+    );
+    await collectGarbage();
+    const before = process.memoryUsage().rss;
+
+    converter.convert(new Int16Array(25_000_000)); // 100 MB of f32
+    await collectGarbage();
+
+    const held = process.memoryUsage().rss - before;
+    assert.ok(held < 50_000_000, `${held} bytes held`);
+});
 
 test('sdkError makes the errors only a real driver gives, with their fixes', () => {
     const error = sdkError('DRIVER_NOT_INSTALLED');

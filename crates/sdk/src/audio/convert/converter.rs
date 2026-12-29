@@ -22,12 +22,16 @@ impl AudioFormat {
 
     /// Bytes one frame (one sample per channel) takes.
     pub(super) fn frame_bytes(&self) -> usize {
-        let sample = match self.encoding {
+        self.sample_bytes() * usize::from(self.channels)
+    }
+
+    /// Bytes one sample takes.
+    pub(super) fn sample_bytes(&self) -> usize {
+        match self.encoding {
             Encoding::F32 => 4,
             Encoding::I16 => 2,
             Encoding::MuLaw => 1,
-        };
-        sample * usize::from(self.channels)
+        }
     }
 }
 
@@ -94,10 +98,13 @@ impl Converter {
     /// sample, which is kept for the next call) and appends the result to
     /// `output` (bytes in the `to` format).
     pub fn convert(&mut self, input: &[u8], output: &mut Vec<u8>) {
+        output.reserve(self.samples_for(input.len()) * self.to.sample_bytes());
         let mut converted = std::mem::take(&mut self.converted);
-        converted.clear();
-        self.samples_into(input, &mut converted);
-        encode_into(self.to.encoding, &converted, output);
+        for piece in self.pieces(input) {
+            converted.clear();
+            self.piece_into(piece, &mut converted);
+            encode_into(self.to.encoding, &converted, output);
+        }
         self.converted = converted;
     }
 

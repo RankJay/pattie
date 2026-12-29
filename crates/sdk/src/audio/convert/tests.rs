@@ -102,28 +102,82 @@ fn a_reset_converter_is_as_good_as_new() {
 }
 
 #[test]
-fn a_working_buffer_past_a_second_of_the_largest_format_isnt_kept() {
-    const MOST: usize = 768_000; // 96 kHz, 8 channels
-    let (from, to) = (
-        format(96_000, 2, Encoding::MuLaw),
-        format(48_000, 2, Encoding::F32),
-    );
-    let mut converter = Converter::new(from, to).expect("a supported format");
-    // What the buffers hold after a 10 ms call, having grown to `capacity` before.
-    let mut held_after = |capacity: usize| {
-        converter.decoded = Vec::with_capacity(capacity);
-        converter.channel = Vec::with_capacity(capacity);
-        converter
-            .resampled
-            .fill_with(|| Vec::with_capacity(capacity));
-        assert_eq!(converter.samples(&[0x80; 2 * 960]).len(), 2 * 480);
-        [&converter.decoded, &converter.channel]
-            .into_iter()
-            .chain(&converter.resampled)
-            .map(Vec::capacity)
-            .collect::<Vec<_>>()
-    };
+#[cfg_attr(
+    miri,
+    ignore = "minutes of audio: hours under Miri, and no unsafe code to check"
+)]
+fn a_long_call_leaves_the_working_buffers_small() {
+    const MOST: usize = 860_000; // 3.4 MB, for the most output a piece makes: 8 to 96 kHz
+    for (from, to) in [
+        (
+            format(24_000, 1, Encoding::I16),
+            format(48_000, 1, Encoding::F32),
+        ),
+        (
+            format(44_100, 8, Encoding::I16),
+            format(96_000, 8, Encoding::F32),
+        ),
+        (
+            format(8_000, 8, Encoding::MuLaw),
+            format(96_000, 8, Encoding::I16),
+        ),
+        (
+            format(48_000, 2, Encoding::F32),
+            format(48_000, 2, Encoding::I16),
+        ),
+    ] {
+        let mut converter = Converter::new(from, to).expect("a supported format");
+        let minute = vec![0x55; 60 * from.rate as usize * from.frame_bytes() + 1];
+        let mut held_after = |call: fn(&mut Converter, &[u8])| {
+            call(&mut converter, &minute);
+            [&converter.decoded, &converter.channel, &converter.converted]
+                .into_iter()
+                .chain(&converter.resampled)
+                .chain(converter.resamplers.iter().map(|each| &each.stretch))
+                .map(Vec::capacity)
+                .sum::<usize>()
+        };
 
-    assert_eq!(held_after(MOST), [MOST; 4]);
-    assert_eq!(held_after(MOST + 1), [0; 4]);
+        let samples = held_after(|converter, bytes| drop(converter.samples(bytes)));
+        let bytes = held_after(|converter, bytes| converter.convert(bytes, &mut Vec::new()));
+
+        assert!(samples <= MOST, "{from:?} -> {to:?}: {samples} samples");
+        assert!(bytes <= MOST, "{from:?} -> {to:?}: {bytes} samples");
+    }
+}
+
+#[test]
+fn an_output_with_exactly_the_room_a_call_needs_isnt_grown() {
+    for (from, to) in [
+        (
+            format(44_100, 2, Encoding::I16),
+            format(48_000, 2, Encoding::F32),
+        ),
+        (
+            format(96_000, 1, Encoding::F32),
+            format(8_000, 2, Encoding::MuLaw),
+        ),
+        (
+            format(48_000, 8, Encoding::F32),
+            format(48_000, 1, Encoding::I16),
+        ),
+    ] {
+        let bytes = signal(from);
+        let mut converter = Converter::new(from, to).expect("a supported format");
+        // Odd lengths, so calls start partway through a frame and between two
+        // outputs; the last is several pieces long.
+        for input in [&bytes[..0], &bytes[..1], &bytes[..1_003], &bytes] {
+            let expected = converter.samples_for(input.len());
+            assert_eq!(converter.samples(input).len(), expected, "{from:?}");
+            let room = converter.samples_for(input.len()) * to.sample_bytes();
+            let mut output = Vec::with_capacity(room);
+            converter.convert(input, &mut output);
+            assert_eq!((output.len(), output.capacity()), (room, room), "{from:?}");
+        }
+        // And a new one is made at that size at once, not grown piece by piece.
+        let room = converter.samples_for(bytes.len()) * to.sample_bytes();
+        let mut output = Vec::new();
+        converter.convert(&bytes, &mut output);
+        assert_eq!((output.len(), output.capacity()), (room, room), "{from:?}");
+    }
 }
