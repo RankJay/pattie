@@ -1,110 +1,53 @@
-//! Reconnecting, against a scripted stand-in for libpipewire: a real one can't be made
-//! to go away at one exact moment.
-#![expect(
-    clippy::missing_safety_doc,
-    reason = "the stand-in's functions are called only by the node, as libpipewire's are"
-)]
+//! A scripted stand-in for libpipewire: a real one can't be made to go away at one
+//! exact moment.
+mod thread_loop;
 
 use super::*;
-use crate::Device;
 use crate::backend::in_process::InProcessBackend;
 use ffi::PwBuffer;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicU32;
-use std::sync::mpsc::{Receiver, Sender, channel};
-
-/// Far longer than a reconnect takes, for a busy machine.
-const LONG: Duration = Duration::from_secs(10);
+use std::sync::mpsc::{Sender, channel};
+use thread_loop::*;
 
 /// What the stand-in does, and the stream it would call back.
-struct Script {
+pub(super) struct Script {
     /// One message per `pw_stream_connect`.
-    connects: Mutex<Sender<u32>>,
-    connected: AtomicU32,
+    pub(super) connects: Mutex<Sender<u32>>,
+    pub(super) connected: AtomicU32,
     /// The connect right after which PipeWire goes away again; 0, none.
-    lost_after: u32,
+    pub(super) lost_after: u32,
     /// The connect PipeWire refuses; 0, none.
-    refused: u32,
+    pub(super) refused: u32,
+    /// PipeWire takes connections and doesn't answer them.
+    pub(super) silent: AtomicBool,
+    /// A wait for PipeWire's answer starts only once the Device is closing.
+    pub(super) wait_after_close: AtomicBool,
+    /// How many waits for PipeWire's answer have started.
+    pub(super) waits: AtomicU32,
     /// The live stream's `data` (the node's `Shared`).
-    stream: AtomicPtr<c_void>,
+    pub(super) stream: AtomicPtr<c_void>,
 }
 
 impl Script {
     /// PipeWire goes away, as its loop thread reports it.
-    fn lose(&self) {
+    pub(super) fn lose(&self) {
         let data = self.stream.load(Ordering::Acquire);
         let changed = callbacks::EVENTS.state_changed.unwrap();
         // SAFETY: `data` is the node's Shared, which the test keeps alive.
         unsafe { changed(data, STATE_STREAMING, STATE_ERROR, c"gone".as_ptr()) };
     }
-}
 
-/// The thread loop, which is also its loop and its one stream.
-struct FakeLoop {
-    script: Arc<Script>,
-    locked: Mutex<bool>,
-    unlocked: Condvar,
-}
-
-thread_local! {
-    /// The script of the next loop made on this thread.
-    static NEXT: std::cell::RefCell<Option<Arc<Script>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The `FakeLoop` behind a pointer the stand-in handed out.
-fn fake<'a>(ptr: *mut c_void) -> &'a FakeLoop {
-    // SAFETY: made by `loop_new`, and used only until `loop_destroy`.
-    unsafe { &*ptr.cast::<FakeLoop>() }
-}
-
-unsafe extern "C" fn loop_new(_: *const c_char, _: *const c_void) -> *mut c_void {
-    let script = NEXT.take().expect("a script for this loop");
-    Box::into_raw(Box::new(FakeLoop {
-        script,
-        locked: Mutex::new(false),
-        unlocked: Condvar::new(),
-    }))
-    .cast()
-}
-
-unsafe extern "C" fn loop_destroy(this: *mut c_void) {
-    // SAFETY: made by `loop_new`, destroyed once.
-    drop(unsafe { Box::from_raw(this.cast::<FakeLoop>()) });
-}
-
-unsafe extern "C" fn loop_start(_: *mut c_void) -> c_int {
-    0
-}
-
-unsafe extern "C" fn loop_stop(_: *mut c_void) {}
-
-unsafe extern "C" fn loop_lock(this: *mut c_void) {
-    let this = fake(this);
-    let locked = this.locked.lock().unwrap();
-    *this.unlocked.wait_while(locked, |locked| *locked).unwrap() = true;
-}
-
-/// The loop's thread runs as soon as the lock is free: that is when it reports a loss.
-unsafe extern "C" fn loop_unlock(this: *mut c_void) {
-    let this = fake(this);
-    *this.locked.lock().unwrap() = false;
-    this.unlocked.notify_one();
-    let script = &this.script;
-    if script.connected.load(Ordering::Acquire) == script.lost_after
-        && !script.stream.load(Ordering::Acquire).is_null()
-    {
-        script.lose();
+    /// Waits until the node is closing, and long enough for its wake-up to be sent.
+    #[expect(clippy::disallowed_methods, reason = "a coarse wait in a test")]
+    fn until_closing(&self) {
+        // SAFETY: `data` is the node's Shared. This runs on the watcher's thread, which
+        // holds an `Arc` of it until it returns.
+        let shared = unsafe { &*self.stream.load(Ordering::Acquire).cast::<Shared>() };
+        while !shared.watch_state().closing {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-unsafe extern "C" fn loop_signal(_: *mut c_void, _: bool) {}
-
-unsafe extern "C" fn loop_timed_wait(_: *mut c_void, _: c_int) -> c_int {
-    1 // timed out: `stream_connect` has already reported the state
-}
-
-unsafe extern "C" fn loop_get_loop(this: *mut c_void) -> *mut c_void {
-    this
 }
 
 unsafe extern "C" fn properties_new(_: *const c_char) -> *mut c_void {
@@ -115,7 +58,7 @@ unsafe extern "C" fn properties_set(_: *mut c_void, _: *const c_char, _: *const 
     1
 }
 
-unsafe extern "C" fn stream_new(
+unsafe extern "C" fn stream_new_simple(
     this: *mut c_void,
     _: *const c_char,
     _: *mut c_void,
@@ -140,9 +83,12 @@ unsafe extern "C" fn stream_connect(
     if count == script.refused {
         return -1;
     }
+    if script.silent.load(Ordering::Acquire) {
+        return 0;
+    }
     let data = script.stream.load(Ordering::Acquire);
     let changed = callbacks::EVENTS.state_changed.unwrap();
-    // SAFETY: `data` is the node's Shared, as `stream_new` was given it.
+    // SAFETY: `data` is the node's Shared, as `stream_new_simple` was given it.
     unsafe { changed(data, STATE_UNCONNECTED, STATE_PAUSED, std::ptr::null()) };
     0
 }
@@ -186,7 +132,7 @@ fn stand_in() -> &'static Api {
             >(properties_new)
         },
         properties_set,
-        stream_new_simple: stream_new,
+        stream_new_simple,
         stream_connect,
         stream_destroy,
         stream_dequeue_buffer: dequeue,
@@ -204,7 +150,7 @@ impl NodeFactory for StandInNodes {
 }
 
 /// A microphone on the stand-in, its script, and its connects as they're made.
-fn microphone(lost_after: u32, refused: u32) -> (Device, Arc<Script>, Receiver<u32>) {
+pub(super) fn microphone(lost_after: u32, refused: u32) -> (Device, Arc<Script>, Receiver<u32>) {
     static NAMESPACE: AtomicU32 = AtomicU32::new(0);
     let (sender, connects) = channel();
     let script = Arc::new(Script {
@@ -212,6 +158,9 @@ fn microphone(lost_after: u32, refused: u32) -> (Device, Arc<Script>, Receiver<u
         connected: AtomicU32::new(0),
         lost_after,
         refused,
+        silent: AtomicBool::new(false),
+        wait_after_close: AtomicBool::new(false),
+        waits: AtomicU32::new(0),
         stream: AtomicPtr::new(std::ptr::null_mut()),
     });
     NEXT.set(Some(script.clone()));
@@ -228,27 +177,4 @@ fn microphone(lost_after: u32, refused: u32) -> (Device, Arc<Script>, Receiver<u
         .unwrap();
     assert_eq!(connects.recv_timeout(LONG), Ok(1));
     (mic, script, connects)
-}
-
-/// PipeWire going away twice in a row (a restart that crashes once): the second loss
-/// came between the reconnect and the watcher noting it, which erased it, and the
-/// Device stayed gone.
-#[test]
-fn a_loss_right_after_a_reconnect_is_reconnected_too() {
-    let (_mic, script, connects) = microphone(2, 0);
-
-    script.lose();
-
-    assert_eq!(connects.recv_timeout(LONG), Ok(2));
-    assert_eq!(connects.recv_timeout(LONG), Ok(3));
-}
-
-#[test]
-fn a_refused_reconnect_is_tried_again() {
-    let (_mic, script, connects) = microphone(0, 2);
-
-    script.lose();
-
-    assert_eq!(connects.recv_timeout(LONG), Ok(2));
-    assert_eq!(connects.recv_timeout(LONG), Ok(3));
 }

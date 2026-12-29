@@ -110,6 +110,15 @@ impl Drop for PipeWireNode {
         let api = shared.api;
         shared.watch_state().closing = true;
         shared.wake.notify_all();
+        // The watcher may be in `connect`, waiting for PipeWire to answer: wake it there
+        // too. It looks at `closing` and starts to wait under the loop's lock, so a
+        // signal sent under that lock can't fall in between.
+        // SAFETY: the loop is running, and this thread doesn't hold its lock.
+        unsafe { (api.thread_loop_lock)(shared.thread_loop) };
+        // SAFETY: locked above by this thread.
+        unsafe { (api.thread_loop_signal)(shared.thread_loop, false) };
+        // SAFETY: as above.
+        unsafe { (api.thread_loop_unlock)(shared.thread_loop) };
         if let Some(watcher) = self.watcher.take() {
             // A panic there leaves nothing to undo here: carry on tearing down.
             let _ = watcher.join();
