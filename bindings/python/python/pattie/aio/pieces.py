@@ -4,7 +4,7 @@ waits run on."""
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import TypeVar
+from typing import Any, TypeVar
 
 # The longest one wait in the worker thread lasts: 100 ms.
 _PIECE_SECONDS = 0.1
@@ -24,6 +24,14 @@ class _Waits:
 
     def __init__(self) -> None:
         self._pool: ThreadPoolExecutor | None = None
+        self._running: set[Future[Any]] = set()
+
+    @property
+    def any_running(self) -> bool:
+        """Whether a call started here hasn't returned yet. A cancelled one goes on in its
+        thread for up to 100 ms, and holds the object's native lock: a call made on
+        the event loop meanwhile would hold up the loop for as long."""
+        return bool(self._running)
 
     async def run(self, call: Callable[..., T], *args: object) -> T:
         """Runs ``call(*args)`` on one of these threads and returns its result."""
@@ -35,7 +43,10 @@ class _Waits:
             self._pool = ThreadPoolExecutor(
                 max_workers=_MOST_AT_ONCE, thread_name_prefix="pattie-aio"
             )
-        return self._pool.submit(call, *args)
+        future = self._pool.submit(call, *args)
+        self._running.add(future)
+        future.add_done_callback(self._running.discard)
+        return future
 
     def shut_down(self) -> None:
         """Lets the threads end once their calls return; a later call makes new

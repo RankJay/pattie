@@ -37,6 +37,9 @@ class AsyncSpeaker:
         # wait going in its thread, and the audio that one takes is the next read's.
         self._reading = asyncio.Lock()
         self._wait: Future[tuple[bytes, float | None]] | None = None
+        # What a read took without waiting, until it has returned it: the next read's
+        # too, if that one is cancelled.
+        self._taken: tuple[bytes, float | None] | None = None
 
     @property
     def id(self) -> int:
@@ -78,6 +81,16 @@ class AsyncSpeaker:
     async def _read_piece(self) -> tuple[bytes, float | None]:
         """What was played, waiting up to 100 ms for some."""
         async with self._reading:
+            if self._taken is None and self._wait is None and not self._waits.any_running:
+                # Audio that's already there needs no thread.
+                played = self._speaker.read_timed(0)
+                self._taken = played if played[0] else None
+            if self._taken is not None:
+                # A reader slower than its audio never has to wait: without this the
+                # app's other tasks, and a cancel, never got a turn.
+                await asyncio.sleep(0)
+                taken, self._taken = self._taken, None
+                return taken
             if self._wait is None:
                 self._wait = self._waits.start(self._speaker.read_timed, _PIECE_SECONDS)
             # wait() leaves what it waits on alone when it's cancelled.

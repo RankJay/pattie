@@ -91,6 +91,21 @@ def test_the_write_after_a_cancelled_one_starts_clean(
 
 
 @pytest.mark.parametrize("nowait", [False, True])
+def test_a_write_cancelled_once_all_of_it_is_in_counts_too(
+    backend: _testing.FakeBackend, nowait: bool
+) -> None:
+    """It never had to wait, and was cancelled as it gave the other tasks their turn."""
+
+    async def before(mic: AsyncMicrophone) -> None:
+        write = asyncio.create_task(mic.write(reply(PCM16, 0.01)[:-1]))
+        await asyncio.sleep(0)
+        assert mic.stats.buffered_frames == 479
+        await give_up(backend, mic, write)
+
+    run(backend, PCM16, before, nowait=nowait)
+
+
+@pytest.mark.parametrize("nowait", [False, True])
 def test_a_write_cancelled_before_its_turn_counts_too(
     backend: _testing.FakeBackend, nowait: bool
 ) -> None:
