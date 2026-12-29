@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
+mod trim;
 mod writer;
 
 /// The latency a `LiveWriter` holds, as a share of a second: 40 ms of queue,
@@ -119,7 +120,7 @@ impl Shared {
         let state = &mut *state;
         // A pile-up goes before the controller sees it: it's a step, not drift.
         if state.playing && state.queue.len() / state.channels > state.target + state.step {
-            state.trim_to_target();
+            state.trim_to_target(&[]);
         }
         if let Some((frames, ns)) = self.inner.ring.clock(true)
             && state.last_pass.map(|(seen, _)| seen) != Some(frames)
@@ -149,7 +150,7 @@ impl Shared {
         if !state.playing && state.queue.len() / channels >= state.target {
             // Whatever queued before the system started taking it (or while it
             // refilled) would only be latency: play from the target.
-            state.trim_to_target();
+            state.trim_to_target(&[]);
             state.playing = true;
         }
         let mut audio = std::mem::take(&mut state.pass);
@@ -170,15 +171,6 @@ impl Shared {
         audio.resize(room * channels, 0.0);
         self.inner.ring.write(&audio);
         state.pass = audio;
-    }
-}
-
-impl State {
-    /// Drops the oldest whole frames down to the target, counting them.
-    fn trim_to_target(&mut self) {
-        let excess = (self.queue.len() / self.channels).saturating_sub(self.target);
-        self.queue.drain(..excess * self.channels);
-        self.dropped += excess as u64;
     }
 }
 
