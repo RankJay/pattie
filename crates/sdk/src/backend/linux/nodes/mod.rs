@@ -8,6 +8,7 @@
 
 mod callbacks;
 mod connect;
+mod fd_table;
 
 use super::sys as ffi;
 
@@ -31,9 +32,10 @@ pub(crate) struct PipeWireNodes;
 
 impl NodeFactory for PipeWireNodes {
     fn create(&self, spec: NodeSpec) -> Result<Box<dyn Node>, Error> {
-        let made = api()
-            .ok_or(Error::AudioServerUnavailable)
-            .and_then(|api| PipeWireNode::new(api, spec));
+        let made = api().ok_or(Error::AudioServerUnavailable).and_then(|api| {
+            fd_table::grow_ahead();
+            PipeWireNode::new(api, spec)
+        });
         // In a Flatpak, "PipeWire out of reach" means a missing permission.
         let node = made.map_err(|error| super::explain(error, super::in_flatpak()))?;
         Ok(Box::new(node))
