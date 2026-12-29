@@ -71,9 +71,9 @@ test('readTimed counts the time an overflow took', async () => {
     const start = performance.now();
     backend.systemWrite(speaker.id, ramp(4_096)); // fills it
     backend.systemWrite(speaker.id, ramp(4_800)); // 100 ms, lost
-    const end = performance.now();
 
     const firstAt = (await speaker.readTimed()).firstAt ?? 0;
+    const end = performance.now(); // after the read: see the next test
 
     const ago = (4_096 + 4_800) / 48;
     assert.ok(
@@ -87,13 +87,14 @@ test('readTimed says when the first frame it returns was played', async () => {
     using speaker = new Speaker('Agent Speaker', { [BACKEND]: backend });
     const start = performance.now();
     backend.systemWrite(speaker.id, ramp(480));
-    const end = performance.now();
 
     const { data, firstAt } = await speaker.readTimed();
+    // Taken after the read, not before: a pause of this process between the native
+    // module giving the frame's age and performance.now() makes the time as much later.
+    const end = performance.now();
 
     assert.deepEqual(data, ramp(480));
-    // One 10 ms packet, played by a pass that ended between start and end (as
-    // the Python binding's read_timed).
+    // One 10 ms packet, played by a pass that ended between start and end.
     assert.ok(firstAt !== null, 'no time');
     assert.ok(
         start - 10 - 1 <= firstAt && firstAt <= end - 10 + 1,
