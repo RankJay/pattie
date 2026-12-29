@@ -17,6 +17,10 @@ DEFAULT_CHUNK_MS = 100
 
 _READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
 _SILENCE_AFTER = 0.05  # longer than a system packet; see _Core._read_speaker
+# Time missing just before sound counts as silence from here on: the process stood still
+# (`docker pause`, a debugger, a sleeping Windows PC; Linux's clock stops in its sleep).
+# Less is a reader that came late, and silence would cut holes in the sound.
+_STOOD_STILL = 1.0
 
 
 def parse_output_format(name: str) -> pattie.AudioFormat:
@@ -149,7 +153,8 @@ class _Core:
         stopped, so the agent hears a turn end as soon as it did."""
         seconds = self._input_chunk_ms / 1000
         chunk_bytes = round(AGENT_INPUT.rate * seconds) * AGENT_INPUT.frame_bytes
-        pending = b""
+        silent_chunk = bytes(chunk_bytes)
+        pending = b""  # always less than a chunk when the Speaker is read
         last_audio = time.monotonic()
         silence_from = last_audio  # where silence starts, once it counts
         while not stop.is_set():
@@ -158,13 +163,24 @@ class _Core:
             except ValueError:  # closed meanwhile
                 return
             now = time.monotonic()
+            began = now - len(played) / chunk_bytes * seconds  # `played`, if any
+            quiet = not played and now - last_audio >= _SILENCE_AFTER
+            if quiet or began - silence_from >= _STOOD_STILL:
+                frames = round((began - silence_from) * AGENT_INPUT.rate)
+                silence_from += frames / AGENT_INPUT.rate
+                silence = frames * AGENT_INPUT.frame_bytes
+                # Each chunk goes as it's made: a process that stood still for minutes has
+                # thousands due, and once kept them all in `pending`, copied for every chunk.
+                while len(pending) + silence >= chunk_bytes:
+                    if stop.is_set():
+                        return
+                    silence -= chunk_bytes - len(pending)
+                    chunk, pending = pending + silent_chunk[len(pending) :], b""
+                    hand_over(chunk)
+                pending += bytes(silence)
             if played:
                 pending += played
                 last_audio = silence_from = now
-            elif now - last_audio >= _SILENCE_AFTER:
-                frames = round((now - silence_from) * AGENT_INPUT.rate)
-                pending += bytes(frames * AGENT_INPUT.frame_bytes)
-                silence_from += frames / AGENT_INPUT.rate
             while len(pending) >= chunk_bytes and not stop.is_set():
                 chunk, pending = pending[:chunk_bytes], pending[chunk_bytes:]
                 hand_over(chunk)
