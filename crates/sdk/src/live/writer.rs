@@ -67,11 +67,16 @@ impl LiveWriter {
         let mut state = self.shared.lock();
         let channels = state.channels;
         let before = state.queue.len() / channels;
-        state.queue.extend(samples);
-        let frames = state.queue.len() / channels;
-        if frames > state.limit {
-            state.trim_to_target();
-        }
+        let frames = (state.queue.len() + samples.len()) / channels;
+        // Past the limit, what won't be played is dropped before it's queued: the
+        // feeder waits for the lock, and copying a minute of 96 kHz 8-channel audio can
+        // outlast its lead.
+        let kept = if frames > state.limit {
+            state.trim_to_target(samples)
+        } else {
+            samples
+        };
+        state.queue.extend(kept);
         frames - before
     }
 
