@@ -17,6 +17,7 @@ _CHUNK_SECONDS = 0.1  # per send_audio chunk, as Pydantic AI suggests
 _READ_SECONDS = 0.01  # how long one wait for the Speaker lasts
 _SILENCE_AFTER = 0.05  # longer than a system packet; see _read
 _WRITE_SECONDS = 0.05  # how long one wait for the listeners lasts
+_PIECE_SECONDS = 0.2  # how much of the model's voice is converted at a time
 
 
 class PattieRealtimeAudio:
@@ -124,29 +125,39 @@ class PattieRealtimeAudio:
         handle_barge_in counts."""
         model = pattie.AudioFormat(session.audio_output_sample_rate, "pcm16")
         converter = pattie.Converter(model, _DEVICE)
+        piece_bytes = round(model.rate * _PIECE_SECONDS) * model.frame_bytes
         loop = asyncio.get_running_loop()
         stop = threading.Event()
         # A thread of its own: the app's default pool may be busy, and the voice would wait.
         writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pattie-mic")
         try:
             async for chunk in session.stream_audio():
-                await loop.run_in_executor(writer, self._write, converter.convert(chunk), stop)
+                await loop.run_in_executor(
+                    writer, self._write, chunk, converter, piece_bytes, stop
+                )
         finally:
             stop.set()  # cancelled inside a chunk: the rest isn't said
             writer.shutdown(wait=False)
 
-    def _write(self, audio: bytes, stop: threading.Event) -> None:
-        """On the writer thread: `audio`, at the pace the listeners take it."""
-        frame_bytes = _DEVICE.frame_bytes
-        written = 0
-        while written < len(audio) and not stop.is_set():
-            try:
-                frames = self.microphone.write(audio[written:], timeout=_WRITE_SECONDS)
-            except ValueError:
-                if self.microphone.closed:  # meanwhile
+    def _write(
+        self, chunk: bytes, converter: pattie.Converter, piece_bytes: int, stop: threading.Event
+    ) -> None:
+        """On the writer thread: `chunk`, at the pace the listeners take it. A model may
+        send a whole reply as one chunk, so it's converted a piece at a time: all at once
+        would hold up the event loop."""
+        voice = memoryview(chunk)
+        for at in range(0, len(voice), piece_bytes):
+            audio = memoryview(converter.convert(voice[at : at + piece_bytes]))
+            while audio:
+                if stop.is_set():
                     return
-                raise
-            written += frames * frame_bytes
+                try:
+                    frames = self.microphone.write(audio, timeout=_WRITE_SECONDS)
+                except ValueError:
+                    if self.microphone.closed:  # meanwhile
+                        return
+                    raise
+                audio = audio[frames * _DEVICE.frame_bytes :]
 
     async def __aenter__(self) -> Self:
         return self
