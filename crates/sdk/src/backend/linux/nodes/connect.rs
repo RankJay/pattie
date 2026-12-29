@@ -1,6 +1,5 @@
 //! Making a node's stream, connecting it, and rebuilding it when PipeWire restarts.
 
-use super::callbacks::EVENTS;
 use super::*;
 
 impl PipeWireNode {
@@ -34,6 +33,9 @@ impl PipeWireNode {
             frame_bytes: BYTES_PER_SAMPLE * u32::from(channels),
             thread_loop,
             stream: AtomicPtr::new(std::ptr::null_mut()),
+            refused: AtomicBool::new(false),
+            context: Mutex::new(None),
+            listener: UnsafeCell::default(),
             state: AtomicI32::new(STATE_UNCONNECTED),
             starting: AtomicBool::new(false),
             watch: Mutex::new(Watch::default()),
@@ -77,16 +79,14 @@ impl Shared {
             Kind::Microphone => (c"Audio/Source", DIRECTION_OUTPUT),
             Kind::Speaker => (c"Audio/Sink", DIRECTION_INPUT),
         };
-        let old = self.stream.swap(std::ptr::null_mut(), Ordering::AcqRel);
-        if !old.is_null() {
-            // SAFETY: the old stream is live, destroyed once, under the lock; it
-            // makes no more callbacks after this returns.
-            unsafe { (api.stream_destroy)(old) };
-        }
+        self.destroy_stream();
         self.state.store(STATE_UNCONNECTED, Ordering::Release);
         // Forgotten here, under the loop's lock and with no stream to report one, so
         // a loss from now on is the new stream's, and the watcher sees it.
         self.watch_state().lost = false;
+        if !self.reach_pipewire() {
+            return Err(Error::AudioServerUnavailable);
+        }
         // SAFETY: an empty property list (the variadic list is just the
         // terminating null); null on failure.
         let props = unsafe { (api.properties_new)(std::ptr::null()) };
@@ -105,14 +105,10 @@ impl Shared {
             // which PipeWire copies.
             unsafe { (api.properties_set)(props, key.as_ptr(), value.as_ptr()) };
         }
-        let data = std::ptr::from_ref(self).cast_mut().cast::<c_void>();
-        // SAFETY: the thread loop is live; its loop lives as long as it does.
-        let pw_loop = unsafe { (api.thread_loop_get_loop)(self.thread_loop) };
-        // SAFETY: the loop is live and locked; the stream takes ownership of
-        // `props`; EVENTS is static, and `data` (this Shared, kept alive by the
-        // node's Arc) outlives the stream, which the node destroys first.
-        let stream =
-            unsafe { (api.stream_new_simple)(pw_loop, self.name.as_ptr(), props, &EVENTS, data) };
+        // SAFETY: the loop is locked, the last stream destroyed and PipeWire reached, all
+        // above; `props` is live and not used again; the node's Arc keeps this Shared
+        // alive, and the node destroys the stream first.
+        let stream = unsafe { self.new_stream(props) };
         if stream.is_null() {
             return Err(Error::AudioServerUnavailable);
         }
@@ -131,6 +127,7 @@ impl Shared {
             )
         };
         if rc < 0 {
+            self.refused.store(true, Ordering::Release);
             return Err(Error::AudioServerUnavailable);
         }
         loop {

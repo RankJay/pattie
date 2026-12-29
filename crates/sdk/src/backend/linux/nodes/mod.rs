@@ -8,6 +8,7 @@
 
 mod callbacks;
 mod connect;
+mod context;
 mod fd_table;
 
 use super::sys as ffi;
@@ -67,6 +68,13 @@ struct Shared {
     /// The current stream. Replaced only under the thread loop's lock, after the
     /// old one is destroyed, so no two streams ever call back at once.
     stream: AtomicPtr<c_void>,
+    /// PipeWire refused the current stream's connection: nobody was there.
+    refused: AtomicBool,
+    /// Kept from the first refused reconnect, for every later stream. Used only under
+    /// the thread loop's lock.
+    context: Mutex<Option<context::Context>>,
+    /// Links `callbacks` to a stream on the kept context.
+    listener: UnsafeCell<ffi::Listener>,
     /// The last `enum pw_stream_state`, for `connect`'s wait.
     state: AtomicI32,
     /// Set when the stream starts streaming; the audio callback then drops stale
@@ -89,7 +97,8 @@ struct Watch {
 
 // SAFETY: the raw pointers are PipeWire objects, used under their thread loop's
 // lock or by PipeWire's own callbacks; the Ring is used only by the audio
-// callback, one stream at a time; everything else is atomic or behind a mutex.
+// callback, one stream at a time; the listener only by PipeWire, under the loop's
+// lock; everything else is atomic or behind a mutex.
 unsafe impl Send for Shared {}
 // SAFETY: as above.
 unsafe impl Sync for Shared {}
@@ -134,6 +143,7 @@ impl Drop for PipeWireNode {
             // SAFETY: the stream is live, destroyed once.
             unsafe { (api.stream_destroy)(stream) };
         }
+        shared.destroy_context();
         // SAFETY: locked above by this thread.
         unsafe { (api.thread_loop_unlock)(shared.thread_loop) };
         // SAFETY: the loop was started in `new`; stopped once, from another thread.

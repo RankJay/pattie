@@ -37,8 +37,12 @@ unsafe extern "C" fn on_state_changed(
     if state == STATE_STREAMING {
         shared.starting.store(true, Ordering::Release);
     }
-    shared.state.store(state, Ordering::Release);
-    if state == STATE_ERROR || (state == STATE_UNCONNECTED && !error.is_null()) {
+    let lost = state == STATE_ERROR || (state == STATE_UNCONNECTED && !error.is_null());
+    // An error to `connect` too, in either form: a reconnect that reached a PipeWire
+    // about to exit would otherwise wait its 2 s out.
+    let known = if lost { STATE_ERROR } else { state };
+    shared.state.store(known, Ordering::Release);
+    if lost {
         shared.watch_state().lost = true;
         shared.wake.notify_all();
     }

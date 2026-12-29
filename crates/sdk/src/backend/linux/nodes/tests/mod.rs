@@ -4,6 +4,7 @@
     reason = "the stand-in's functions are called only by the node, as libpipewire's are"
 )]
 
+mod away;
 mod closing;
 mod stand_in;
 

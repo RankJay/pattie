@@ -1,5 +1,6 @@
 //! A scripted stand-in for libpipewire: a real one can't be made to go away at one
 //! exact moment.
+mod context;
 mod thread_loop;
 
 use super::*;
@@ -11,6 +12,9 @@ use thread_loop::*;
 
 /// What the stand-in does, and the stream it would call back.
 pub(super) struct Script {
+    /// PipeWire refuses every connection, and what the node does meanwhile.
+    pub(super) away: AtomicBool,
+    pub(super) counts: context::Counts,
     /// One message per `pw_stream_connect`.
     pub(super) connects: Mutex<Sender<u32>>,
     pub(super) connected: AtomicU32,
@@ -65,7 +69,9 @@ unsafe extern "C" fn stream_new_simple(
     _: *const StreamEvents,
     data: *mut c_void,
 ) -> *mut c_void {
-    fake(this).script.stream.store(data, Ordering::Release);
+    let script = &fake(this).script;
+    script.counts.own_contexts.fetch_add(1, Ordering::AcqRel);
+    script.stream.store(data, Ordering::Release);
     this
 }
 
@@ -80,6 +86,9 @@ unsafe extern "C" fn stream_connect(
     let script = &fake(this).script;
     let count = script.connected.fetch_add(1, Ordering::AcqRel) + 1;
     let _ = script.connects.lock().unwrap().send(count);
+    if script.away.load(Ordering::Acquire) {
+        return -1;
+    }
     if count == script.refused {
         return -1;
     }
@@ -132,7 +141,16 @@ fn stand_in() -> &'static Api {
             >(properties_new)
         },
         properties_set,
+        properties_copy: context::properties_copy,
+        properties_free: context::properties_free,
+        context_new: context::context_new,
+        context_connect: context::context_connect,
+        context_destroy: context::context_destroy,
+        core_disconnect: context::core_disconnect,
         stream_new_simple,
+        stream_new: context::stream_new,
+        stream_add_listener: context::stream_add_listener,
+        stream_get_properties: context::stream_get_properties,
         stream_connect,
         stream_destroy,
         stream_dequeue_buffer: dequeue,
@@ -154,6 +172,8 @@ pub(super) fn microphone(lost_after: u32, refused: u32) -> (Device, Arc<Script>,
     static NAMESPACE: AtomicU32 = AtomicU32::new(0);
     let (sender, connects) = channel();
     let script = Arc::new(Script {
+        away: AtomicBool::new(false),
+        counts: context::Counts::default(),
         connects: Mutex::new(sender),
         connected: AtomicU32::new(0),
         lost_after,
