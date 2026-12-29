@@ -3,6 +3,10 @@
 use super::*;
 use napi::bindgen_prelude::Uint8ArraySlice;
 
+/// The most room `converted` keeps between calls: a second at 96 kHz and 8
+/// channels, as 32-bit float.
+const KEPT_BYTES: usize = 96_000 * 8 * 4;
+
 #[napi]
 pub struct Converter {
     inner: Mutex<Inner>,
@@ -10,7 +14,7 @@ pub struct Converter {
 
 struct Inner {
     converter: sdk::Converter,
-    /// What a call converts, kept from call to call.
+    /// What a call converts, kept from call to call up to `KEPT_BYTES`.
     converted: Vec<u8>,
 }
 
@@ -44,6 +48,10 @@ impl Converter {
         } = &mut *inner;
         converted.clear();
         converter.convert(data, converted);
-        Uint8ArraySlice::copy_from(env, converted)
+        let copy = Uint8ArraySlice::copy_from(env, converted.as_slice());
+        if converted.capacity() > KEPT_BYTES {
+            *converted = Vec::new();
+        }
+        copy
     }
 }

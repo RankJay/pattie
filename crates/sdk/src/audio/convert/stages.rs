@@ -3,22 +3,40 @@
 
 use super::Converter;
 use super::codecs::decode_into;
+use std::slice::Chunks;
 
-/// The most samples a working buffer keeps between calls: a second at 96 kHz
-/// and 8 channels.
-const SCRATCH_SAMPLES: usize = 96_000 * 8;
+/// The most input frames converted at a time: more than a 20 ms call has at any
+/// rate, so only longer calls take several rounds.
+const PIECE_FRAMES: usize = 4_096;
 
 impl Converter {
-    /// About how many samples `samples` makes of `bytes` input bytes: room to
-    /// reserve, not a promise.
+    /// How many samples `samples` makes of the next `bytes` input bytes. Exact, so
+    /// reserving them never grows a buffer that already has the room.
     pub(crate) fn samples_for(&self, bytes: usize) -> usize {
-        let frames = bytes / self.from.frame_bytes() + 1;
-        let rate = frames as u64 * u64::from(self.to.rate) / u64::from(self.from.rate) + 1;
-        usize::try_from(rate).unwrap_or(0) * usize::from(self.to.channels)
+        let frames = (self.pending.len() + bytes) / self.from.frame_bytes();
+        let frames = match self.resamplers.first() {
+            Some(resampler) => resampler.outputs_for(frames),
+            None => frames,
+        };
+        frames * usize::from(self.to.channels)
+    }
+
+    /// `input` in pieces of at most `PIECE_FRAMES`: the working buffers hold one
+    /// piece, so a long call neither needs nor keeps several times its own size.
+    pub(super) fn pieces<'a>(&self, input: &'a [u8]) -> Chunks<'a, u8> {
+        input.chunks(PIECE_FRAMES * self.from.frame_bytes())
     }
 
     /// As `samples`, appending to `out`.
     pub(crate) fn samples_into(&mut self, input: &[u8], out: &mut Vec<f32>) {
+        out.reserve(self.samples_for(input.len()));
+        for piece in self.pieces(input) {
+            self.piece_into(piece, out);
+        }
+    }
+
+    /// As `samples_into`, for one of `pieces`.
+    pub(super) fn piece_into(&mut self, input: &[u8], out: &mut Vec<f32>) {
         if self.resamplers.is_empty() && self.from.channels == self.to.channels {
             // Only the encoding changes (or nothing): decode straight into `out`,
             // with no working buffer and no second copy.
@@ -29,20 +47,7 @@ impl Converter {
         decoded.clear();
         self.decode(input, &mut decoded);
         self.mix_and_resample(&mut decoded, out);
-        // A working buffer keeps at most a second of the largest format (3 MB),
-        // so one long push doesn't hold its size for the stream's lifetime.
-        if decoded.capacity() > SCRATCH_SAMPLES {
-            decoded = Vec::new();
-        }
         self.decoded = decoded;
-        if self.channel.capacity() > SCRATCH_SAMPLES {
-            self.channel = Vec::new();
-        }
-        for resampled in &mut self.resampled {
-            if resampled.capacity() > SCRATCH_SAMPLES {
-                *resampled = Vec::new();
-            }
-        }
     }
 
     /// Appends the whole frames of `input` (after a frame split across calls)

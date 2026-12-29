@@ -90,12 +90,14 @@ exclude_re = [
     # Equivalent: the series stops once a term falls below 1e-12 of the sum; the
     # two differ only on a term exactly equal to it, which the floats don't give.
     "replace > with >= in bessel_i0",
-    # Equivalent output: these only size a `reserve()`, all of `samples_for` and one
-    # line of `process_into` (pinned to its columns).
-    "Converter::samples_for",
+    # Equivalent output: these only size a `reserve()`, in one line of `process_into`
+    # (pinned to its columns).
     "convert/mod\\.rs:\\d+:59: replace \\* with [+/] in Resampler::process_into",
     "convert/mod\\.rs:\\d+:69: replace / with % in Resampler::process_into",
     "convert/mod\\.rs:\\d+:81: replace \\+ with \\* in Resampler::process_into",
+    # Equivalent output: a stream converts the same in pieces of any size, so these
+    # only change the size of the pieces.
+    "replace \\* with [+/] in Converter::pieces",
     # Equivalent: a pull takes in only the frames its outputs need, so there is never
     # one more to make.
     "resampler/mod\\.rs:\\d+:25: replace < with <= in AdaptiveResampler::pull_into",
