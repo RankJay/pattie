@@ -1,5 +1,6 @@
 //! The app's side of a Playout: start it, push audio, interrupt, wait until idle.
 
+use super::piece::Piece;
 use super::*;
 
 impl Playout {
@@ -73,7 +74,7 @@ impl Playout {
         let samples = &samples[..samples.len().min(self.limit())];
         let mut piece = self.shared.recycled(samples.len());
         piece.extend_from_slice(samples);
-        self.push_piece(reply, piece)
+        self.push_piece(reply, piece.into())
     }
 
     /// The most samples the queue holds.
@@ -83,11 +84,11 @@ impl Playout {
 
     /// Queues `piece` as it is (no copy) for `reply`, as much of it as fits
     /// under the limit.
-    fn push_piece(&self, reply: Option<&str>, mut piece: Vec<f32>) -> usize {
+    pub(super) fn push_piece(&self, reply: Option<&str>, mut piece: Piece) -> usize {
         let channels = self.shared.channels();
         let limit = self.limit();
         let mut state = self.shared.lock();
-        if piece.is_empty() || state.queue.len() >= limit {
+        if piece.len() == 0 || state.queue.len() >= limit {
             return 0; // (`state` is let go before the unaccepted `piece` is freed.)
         }
         let frames_before = state.queue.len() / channels;
@@ -145,10 +146,19 @@ impl Playout {
             converter.drop_split_frame();
             *last = reply.map(str::to_owned);
         }
-        let mut samples = self.shared.recycled(converter.samples_for(bytes.len()));
-        converter.samples_into(bytes, &mut samples);
-        // The converted samples become the queue's piece as they are.
-        let queued = self.push_piece(reply, samples);
+        let piece = if bytes.len() > converter.input_bytes(AT_ONCE_MS) && !converter.only_copies() {
+            self.shared.free_emptied();
+            // A second more than the queue holds, so the last sample it takes has
+            // all the input it needs.
+            let most = converter.input_bytes((QUEUE_SECONDS + 1) * 1_000);
+            Piece::later(bytes, most, converter)
+        } else {
+            let mut samples = self.shared.recycled(converter.samples_for(bytes.len()));
+            converter.samples_into(bytes, &mut samples);
+            // The converted samples become the queue's piece as they are.
+            samples.into()
+        };
+        let queued = self.push_piece(reply, piece);
         drop(input);
         queued
     }

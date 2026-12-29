@@ -7,7 +7,7 @@ use crate::audio::format::{AudioFormat, Encoding};
 use std::fmt;
 
 /// The sample rates a `AudioFormat` may have.
-const RATES: [u32; 9] = [
+pub(super) const RATES: [u32; 9] = [
     8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000,
 ];
 
@@ -119,6 +119,63 @@ impl Converter {
 }
 
 impl Converter {
+    /// A second converter at the same point of the same stream, with working
+    /// buffers of its own.
+    pub(crate) fn fork(&self) -> Converter {
+        // Room for the longest split frame, so that keeping one never allocates.
+        let mut pending = Vec::with_capacity(self.from.frame_bytes());
+        pending.extend_from_slice(&self.pending);
+        Converter {
+            from: self.from,
+            to: self.to,
+            pending,
+            resamplers: self.resamplers.clone(),
+            decoded: Vec::new(),
+            channel: Vec::new(),
+            resampled: vec![Vec::new(); self.resampled.len()],
+            converted: Vec::new(),
+        }
+    }
+
+    /// Moves on as if it had converted `input`, and returns how many samples that
+    /// would have made, in a time that doesn't grow with `input`.
+    ///
+    /// `down` input frames always make `up` output frames and leave the resampler
+    /// at the same point between two inputs, so any number of those can be left
+    /// out. Only the end of `input` is converted: enough to replace the
+    /// resampler's whole history, and a frame split before `input` with it.
+    pub(crate) fn advance_past(&mut self, input: &[u8]) -> usize {
+        let (up, down, taps) = self.resamplers.first().map_or((1, 1, 1), |resampler| {
+            let whole = |ratio| usize::try_from(ratio).unwrap_or(1);
+            (whole(resampler.up), whole(resampler.down), resampler.taps)
+        });
+        let frame_bytes = self.from.frame_bytes();
+        let turns = (input.len() / frame_bytes).saturating_sub(taps) / down;
+        let end = self.samples(&input[turns * down * frame_bytes..]);
+        turns * up * usize::from(self.to.channels) + end.len()
+    }
+
+    /// The input already is what `samples` makes of it: converting is only copying.
+    pub(crate) fn only_copies(&self) -> bool {
+        self.from.encoding == Encoding::F32
+            && self.resamplers.is_empty()
+            && self.from.channels == self.to.channels
+    }
+
+    /// Bytes of `ms` milliseconds of input, in whole frames.
+    pub(crate) fn input_bytes(&self, ms: usize) -> usize {
+        let frames = u64::from(self.from.rate) * ms as u64 / 1_000;
+        usize::try_from(frames)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(self.from.frame_bytes())
+    }
+
+    /// Room for what `samples` makes of any `bytes` bytes of this stream: pieces of one
+    /// length make a frame more or less, depending on where between two inputs they start.
+    pub(crate) fn room_for(&self, bytes: usize) -> usize {
+        self.samples_for(bytes) + usize::from(self.to.channels)
+    }
+
     /// Starts a new stream: drops a frame split across calls and the resamplers'
     /// history, as a new converter would. For a Playout's interrupt: the next
     /// reply's bytes must not land after half a sample of the cut one.

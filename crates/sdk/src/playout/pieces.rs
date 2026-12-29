@@ -1,6 +1,7 @@
 //! The Playout's queue of pushed pieces, and reusing the pieces the feeder
 //! has emptied.
 
+use super::piece::Piece;
 use super::{Shared, State};
 use std::collections::VecDeque;
 use std::sync::{MutexGuard, PoisonError};
@@ -9,16 +10,17 @@ use std::sync::{MutexGuard, PoisonError};
 /// push. `push` copies its piece before taking the lock and only links it in
 /// under it, so the feeder never waits behind a copy or a regrowth of the whole
 /// queue (at 8 channels and 96 kHz a 10 s push into one buffer held the lock
-/// for 30-40 ms, longer than the lead).
+/// for 30-40 ms, longer than the lead). A long push of bytes is converted here,
+/// slice by slice, as the Ring takes it.
 #[derive(Default)]
 pub(super) struct Queue {
-    pieces: VecDeque<Vec<f32>>,
-    /// Samples of the front piece already taken.
+    pieces: VecDeque<Piece>,
+    /// Of the front piece's ready samples, how many are taken.
     taken: usize,
     /// Samples waiting, in all pieces.
     len: usize,
     /// Pieces the feeder emptied, freed once it has let go of the lock.
-    pub(super) spent: Vec<Vec<f32>>,
+    pub(super) spent: Vec<Piece>,
 }
 
 impl Queue {
@@ -26,8 +28,8 @@ impl Queue {
         self.len
     }
 
-    pub(super) fn push(&mut self, piece: Vec<f32>) {
-        if !piece.is_empty() {
+    pub(super) fn push(&mut self, piece: Piece) {
+        if piece.len() > 0 {
             self.len += piece.len();
             self.pieces.push_back(piece);
         }
@@ -38,16 +40,19 @@ impl Queue {
     pub(super) fn take_to(&mut self, out: &mut [f32]) {
         let mut done = 0;
         while done < out.len()
-            && let Some(front) = self.pieces.front()
+            && let Some(front) = self.pieces.front_mut()
         {
-            let n = (front.len() - self.taken).min(out.len() - done);
-            out[done..done + n].copy_from_slice(&front[self.taken..self.taken + n]);
+            let ready = &front.samples[self.taken..];
+            let n = ready.len().min(out.len() - done);
+            out[done..done + n].copy_from_slice(&ready[..n]);
             self.taken += n;
             self.len -= n;
             done += n;
-            if self.taken == front.len() {
-                self.spent.extend(self.pieces.pop_front());
+            if self.taken == front.samples.len() {
                 self.taken = 0;
+                if !front.convert_next() {
+                    self.spent.extend(self.pieces.pop_front());
+                }
             }
         }
     }
@@ -66,11 +71,11 @@ impl Queue {
         }
     }
 
-    /// The samples waiting, oldest first.
+    /// The samples waiting and already converted, oldest first.
     #[cfg(test)]
     pub(super) fn iter(&self) -> impl Iterator<Item = &f32> {
         let skip = self.taken;
-        self.pieces.iter().flatten().skip(skip)
+        self.pieces.iter().flat_map(|p| &p.samples).skip(skip)
     }
 
     /// Swaps the pieces emptied since the last call for `other`'s list, which
@@ -97,9 +102,9 @@ impl Shared {
         let mut spare = self.swap_emptied();
         let emptied = &mut spare.queue.spent;
         let best = (0..emptied.len())
-            .filter(|&i| fits.contains(&emptied[i].capacity()))
-            .min_by_key(|&i| emptied[i].capacity())
-            .map(|i| emptied.swap_remove(i));
+            .filter(|&i| fits.contains(&emptied[i].samples.capacity()))
+            .min_by_key(|&i| emptied[i].samples.capacity())
+            .map(|i| emptied.swap_remove(i).samples);
         emptied.clear();
         drop(spare);
         let mut piece = best.unwrap_or_default();

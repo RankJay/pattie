@@ -8,7 +8,7 @@ fn a_push_reuses_the_smallest_emptied_piece_that_fits_without_holding_far_more()
     let empty = |sizes: &[usize]| {
         let mut state = playout.shared.lock();
         for &size in sizes {
-            state.queue.push(vec![0.5; size]);
+            state.queue.push(vec![0.5; size].into());
         }
         state.queue.take_to(&mut vec![0.0; sizes.iter().sum()]);
     };
@@ -35,7 +35,7 @@ fn a_push_reuses_the_smallest_emptied_piece_that_fits_without_holding_far_more()
 fn waiting_until_idle_gives_the_emptied_pieces_back() {
     let (_backend, _mic, playout, _) = setup();
     let mut state = playout.shared.lock();
-    state.queue.push(vec![0.5; 5_000]);
+    state.queue.push(vec![0.5; 5_000].into());
     state.queue.take_to(&mut vec![0.0; 5_000]);
     drop(state);
 
