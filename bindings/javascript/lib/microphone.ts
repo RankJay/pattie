@@ -10,6 +10,7 @@ import {
     cancellable,
     native,
     type Native,
+    PattieError,
     type WaitOptions,
 } from './native.js';
 import { type ClockPoint, clockPoint, timeOf } from './clock.js';
@@ -66,6 +67,10 @@ export class Microphone implements Disposable, AsyncDisposable {
     readonly #channels: number;
     /** Calls in progress, which `Symbol.asyncDispose` lets settle. */
     readonly #pending = new Set<Promise<unknown>>();
+    /** A write was aborted before it began: the next one doesn't go on from the last. */
+    #anew = false;
+    /** The latest write() asked for, until it settles. */
+    #latest: { signal: AbortSignal | undefined } | undefined;
 
     /**
      * Creates the microphone; other apps list it by `name` until it's closed.
@@ -150,6 +155,10 @@ export class Microphone implements Disposable, AsyncDisposable {
      * so nothing is dropped. Resolves with how many of the microphone's frames
      * went in: all of them, unless it was closed meanwhile.
      *
+     * A frame split between two writes is joined. If a write's signal aborts it,
+     * the rest of its last frame is dropped. Start the next write on a whole
+     * frame, or it is heard as noise.
+     *
      * @throws `TypeError` for a typed array that doesn't match the format's encoding.
      * @throws `PattieError` `CLOSED`; `ALREADY_TAKEN` while a playout or a
      * live writer has the microphone; `AUDIO_LOST` with `strict`.
@@ -168,11 +177,39 @@ export class Microphone implements Disposable, AsyncDisposable {
     async #write(data: AudioData, options: WaitOptions): Promise<number> {
         const bytes = audioBytes(data, this.#format.encoding);
         const { signal } = options;
-        const frames = warned(
-            await cancellable(signal, (cancel) => this.#native.write(bytes, cancel)),
-        );
-        signal?.throwIfAborted();
-        return frames;
+        if (signal?.aborted) this.#anew = true;
+        const asked = { signal };
+        const settled = () => {
+            if (this.#latest === asked) this.#latest = undefined;
+        };
+        try {
+            const { frames } = await cancellable(
+                signal,
+                (cancel) => {
+                    const anew = this.#takeAnew();
+                    this.#latest = asked;
+                    return this.#native.write(bytes, anew, cancel);
+                },
+                (written) => {
+                    settled();
+                    warned(written);
+                    signal?.throwIfAborted();
+                },
+            );
+            return frames;
+        } finally {
+            settled(); // refused or failed: an abort of its signal means nothing now
+        }
+    }
+
+    /**
+     * Whether the write asked for now starts clean. Also if the latest one is aborted
+     * and doesn't know yet: the app's own `abort` listener can run, and write, first.
+     */
+    #takeAnew(): boolean {
+        const anew = this.#anew || this.#latest?.signal?.aborted === true;
+        this.#anew = false;
+        return anew;
     }
 
     /**
@@ -186,7 +223,14 @@ export class Microphone implements Disposable, AsyncDisposable {
      */
     writeNowait(data: AudioData): number {
         const bytes = audioBytes(data, this.#format.encoding);
-        return warned(call(() => this.#native.writeNowait(bytes)));
+        const anew = this.#takeAnew();
+        try {
+            return warned(call(() => this.#native.writeNowait(bytes, anew)));
+        } catch (error) {
+            // Refused before it began: the clean start is still to come.
+            if (error instanceof PattieError && error.code === 'ALREADY_TAKEN') this.#anew = anew;
+            throw error;
+        }
     }
 
     /**

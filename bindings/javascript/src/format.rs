@@ -55,3 +55,19 @@ pub(crate) fn chosen_format(
     sdk::Converter::new(format, device).map_err(to_js)?;
     Ok(format)
 }
+
+/// Bytes of one frame of `format`: one sample of each channel.
+pub(crate) fn frame_bytes(format: sdk::AudioFormat) -> usize {
+    let sample = match format.encoding {
+        sdk::Encoding::F32 => 4,
+        sdk::Encoding::I16 => 2,
+        sdk::Encoding::MuLaw => 1,
+    };
+    sample * usize::from(format.channels)
+}
+
+/// About 200 ms of `format`, in whole frames: what `write` converts at once, as
+/// Python's `AsyncMicrophone` does. (A piece of a wait, `piece_end`, is shorter.)
+pub(crate) fn piece_bytes(format: sdk::AudioFormat) -> usize {
+    frame_bytes(format) * (format.rate / 5) as usize
+}
