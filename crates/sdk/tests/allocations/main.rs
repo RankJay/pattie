@@ -3,81 +3,12 @@
 //! priority. (`LiveWriter::push_bytes` makes one buffer, on the app's thread.)
 //! Counted with a global allocator, so this suite is its own binary.
 
+mod counting;
+
+use counting::{app, steady};
 use pattie::backend::FakeBackend;
 use pattie::{AudioFormat, Converter, Device, Encoding, Kind};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-
-struct Counting;
-
-/// Allocations while `app` runs, and by any thread but this one (a feeder).
-static APP: AtomicU64 = AtomicU64::new(0);
-static FEEDER: AtomicU64 = AtomicU64::new(0);
-
-/// Who allocates on this thread.
-#[derive(Clone, Copy, PartialEq)]
-enum Who {
-    Feeder,
-    App,
-    /// The Fake backend's side, which returns a new buffer per pass.
-    System,
-}
-
-thread_local! {
-    static WHO: Cell<Who> = const { Cell::new(Who::Feeder) };
-}
-
-fn count() {
-    match WHO.try_with(Cell::get) {
-        Ok(Who::App) => APP.fetch_add(1, Ordering::Relaxed),
-        Ok(Who::Feeder) => FEEDER.fetch_add(1, Ordering::Relaxed),
-        _ => 0,
-    };
-}
-
-// SAFETY: every call goes to the system's allocator unchanged; counting touches
-// only atomics and a thread-local with no destructor, which never allocate.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count();
-        // SAFETY: the caller's contract, passed on.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: as above.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count();
-        // SAFETY: as above.
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-}
-
-#[global_allocator]
-static COUNTING: Counting = Counting;
-
-/// Runs `call` counted as the app's.
-fn app<T>(call: impl FnOnce() -> T) -> T {
-    WHO.set(Who::App);
-    let result = call();
-    WHO.set(Who::System);
-    result
-}
-
-/// What `pass` allocates over 200 passes after 50 to settle, as (app, feeder).
-fn steady(mut pass: impl FnMut()) -> (u64, u64) {
-    WHO.set(Who::System);
-    (0..50).for_each(|_| pass());
-    let before = (APP.load(Ordering::Relaxed), FEEDER.load(Ordering::Relaxed));
-    (0..200).for_each(|_| pass());
-    (
-        APP.load(Ordering::Relaxed) - before.0,
-        FEEDER.load(Ordering::Relaxed) - before.1,
-    )
-}
 
 /// Waits until the feeder has filled `mic`'s Ring to `frames` again.
 fn refilled(mic: &Device, frames: u64) {
@@ -161,6 +92,33 @@ fn a_settled_stream_allocates_nothing() {
         app(|| playout.interrupt());
     });
     assert_eq!(interrupted, (200, 200), "a push after an interrupt");
+
+    // A long push, which the feeder converts as it plays: ten minutes at once, and
+    // one in every pass. The app's thread made and frees all it needs.
+    app(|| playout.push_bytes(&vec![7u8; 2 * 24_000 * 600]));
+    let converting = steady(|| {
+        backend.system_read(mic.id(), 480);
+        refilled(&mic, lead);
+    });
+    assert_eq!(converting, (0, 0), "converting a long push");
+
+    // From 11,025 Hz, where not every slice makes as many samples as the last.
+    let mic = new("Slow", Kind::Microphone);
+    let slow = AudioFormat {
+        rate: 11_025,
+        ..pcm
+    };
+    let playout = mic.playout_from(slow).unwrap();
+    refilled(&mic, 480);
+    let long = vec![7u8; 2 * 1_213 + 1]; // 110 ms and half a sample
+    let feeder = steady(|| {
+        app(|| playout.push_bytes(&long));
+        for _ in 0..11 {
+            backend.system_read(mic.id(), 480);
+            refilled(&mic, lead);
+        }
+    });
+    assert_eq!(feeder.1, 0, "the feeder, a long push after another");
 
     let mic = new("Live", Kind::Microphone);
     let live = mic.live_writer(pcm).unwrap();

@@ -2,9 +2,10 @@
 busy). Meanwhile other Python threads, and an asyncio loop, go on."""
 
 import asyncio
+import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -33,14 +34,16 @@ def shortest(stall: Callable[[], float]) -> float:
     return least
 
 
-def others_stall(call: Callable[[], object]) -> float:
-    """The longest that no other Python thread got to run during `call`, in seconds."""
+def others_stall(call: Callable[[], object], every: float = 0.005) -> float:
+    """The longest that no other Python thread got to run during `call`, in seconds,
+    seen by one that looks every `every` seconds (0: all the time)."""
     gaps: list[float] = []
-    done = threading.Event()
+    ticking, done = threading.Event(), threading.Event()
 
     def tick() -> None:
         last = time.monotonic()
-        while not done.wait(0.005):
+        ticking.set()
+        while not done.wait(every):
             now = time.monotonic()
             gaps.append(now - last)
             last = now
@@ -48,6 +51,7 @@ def others_stall(call: Callable[[], object]) -> float:
 
     thread = threading.Thread(target=tick)
     thread.start()
+    ticking.wait()  # or it could miss the start of `call`
     try:
         call()
     finally:
@@ -148,26 +152,47 @@ def test_closing_during_a_wait_idle_lets_other_threads_run(
     assert shortest(closing) < MOST
 
 
+@pytest.fixture
+def quick_switches() -> Iterator[None]:
+    """Threads that want the GIL get it within 0.1 ms, not 5 ms."""
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(0.0001)
+    yield
+    sys.setswitchinterval(before)
+
+
+@pytest.mark.usefixtures("quick_switches")
 def test_an_interrupt_during_a_long_push_lets_other_threads_run(
     backend: _testing.FakeBackend,
 ) -> None:
-    """It waits until the push has converted its audio (about 0.1 s for ten minutes of it)."""
-    model = pattie.AudioFormat(24_000, "pcm16")
-    audio = bytes(2 * 24_000 * 600)
+    """It waits until the push has copied its audio (about 10 ms for ten minutes of it)."""
+    model = pattie.AudioFormat(48_000, "pcm16")
+    audio = bytes(2 * 48_000 * 600)
 
     with pattie.Microphone("Agent", _backend=backend) as mic, mic.playout(model) as playout:
 
-        def stalled_part() -> float:
-            """How much of the interrupt's wait it stopped the others for: 1 is all."""
+        def stalled_part() -> float | None:
+            """How much of the interrupt's wait it stopped the others for: 1 is all.
+            None if it came before or after the copying, which says nothing."""
             push = threading.Thread(target=playout.push, args=(audio,))
             push.start()
-            time.sleep(0.02)  # let it start converting
-            started = time.monotonic()
-            stall = others_stall(playout.interrupt)
-            waited = time.monotonic() - started
+            # The push takes its own copy with the GIL held. The next to run finds it
+            # queueing that, without the GIL.
+            time.sleep(0.001)
+            waited = 0.0
+
+            def interrupt() -> None:
+                nonlocal waited
+                started = time.monotonic()
+                playout.interrupt()
+                waited = time.monotonic() - started
+
+            stall = others_stall(interrupt, every=0)
             push.join()
-            # One that came before or after the conversion says nothing.
-            return stall / waited if waited > 0.04 else 1.0
+            return stall / waited if waited > 0.003 else None
 
         # A held GIL stalls every try, as in `shortest`.
-        assert any(stalled_part() < 0.5 for _ in range(8))
+        parts = [part for _ in range(30) if (part := stalled_part()) is not None]
+        if not parts:
+            pytest.skip("no interrupt came during the copying: this PC copies too fast")
+        assert min(parts) < 0.5, parts

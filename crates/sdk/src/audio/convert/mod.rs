@@ -34,6 +34,7 @@ const LANES: usize = 8;
 /// inputs and where the next output sits, the same however the input is split.
 /// Each output's sum is computed the same way from the same inputs whatever the
 /// call it falls in, so pieces give exactly what one call gives.
+#[derive(Clone)]
 struct Resampler {
     up: u64,
     down: u64,

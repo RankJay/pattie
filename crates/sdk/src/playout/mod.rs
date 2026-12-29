@@ -22,6 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+mod piece;
 mod pieces;
 mod queue;
 
@@ -30,6 +31,11 @@ use pieces::Queue;
 /// The most audio the queue holds: 10 minutes. Only a runaway producer reaches
 /// it; `push` then accepts no more.
 const QUEUE_SECONDS: usize = 600;
+
+/// The longest `push_bytes` converted at once, in milliseconds of audio: a model's
+/// usual delta. The feeder converts a longer one as the Ring takes it, so a reply
+/// pushed whole doesn't hold up the app's thread (often an event loop).
+const AT_ONCE_MS: usize = 100;
 
 /// What a voice agent pushes and interrupts. See [`crate::Device::playout`].
 pub struct Playout {
@@ -44,7 +50,8 @@ pub struct Playout {
 struct Input {
     /// Converts them (the playout's input format) to the Device's own format
     /// (float at its rate and channels), keeping its state from one push to the
-    /// next.
+    /// next. After a push the feeder converts later, it's already where that
+    /// conversion will end.
     converter: Converter,
     /// The key of the reply the last bytes were for.
     reply: Option<String>,

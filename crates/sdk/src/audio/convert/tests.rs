@@ -127,3 +127,53 @@ fn a_working_buffer_past_a_second_of_the_largest_format_isnt_kept() {
     assert_eq!(held_after(MOST), [MOST; 4]);
     assert_eq!(held_after(MOST + 1), [0; 4]);
 }
+
+#[test]
+fn advancing_past_input_counts_and_leaves_the_stream_as_converting_it_does() {
+    let bits = |samples: Vec<f32>| samples.into_iter().map(f32::to_bits).collect::<Vec<_>>();
+    // Noise, so that one input too few or too many in the history shows.
+    let mut seed = 1u32;
+    let noise: Vec<u8> = std::iter::repeat_with(|| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed.to_le_bytes()[3]
+    })
+    .take(400_000)
+    .collect();
+    for (from_rate, to_rate) in super::converter::RATES
+        .iter()
+        .flat_map(|&a| super::converter::RATES.map(|b| (a, b)))
+    {
+        // As mono, as many channels, up-mixed and down-mixed.
+        for (from_channels, to_channels) in [(1, 1), (3, 3), (1, 2), (2, 1)] {
+            let from = format(from_rate, from_channels, Encoding::I16);
+            let to = format(to_rate, to_channels, Encoding::F32);
+            let mut converting = Converter::new(from, to).expect("supported");
+            let mut advancing = converting.fork();
+            let (taps, down) = converting.resamplers.first().map_or((1, 1), |resampler| {
+                let down = usize::try_from(resampler.down).expect("small");
+                (resampler.taps, down)
+            });
+            // Frames around what the history holds and around whole turns of the
+            // filter, and some odd numbers; most with part of a frame as well.
+            let frames = [taps - 1, taps, taps + 1, taps + down - 1, taps + down];
+            let odd = [0, 1, 2 * down + taps + 1, 1_009, 4_999, 7 * down + 333];
+            let mut at = 0;
+            for (i, frames) in frames.into_iter().chain(odd).enumerate() {
+                let len = frames * from.frame_bytes() + [0, 1, 3][i % 3] % from.frame_bytes();
+                let (piece, rest) = noise[at..].split_at(len);
+                at += len;
+                let forked = advancing.fork().samples(piece);
+
+                let made = converting.samples(piece);
+                let counted = advancing.advance_past(piece);
+
+                let name = format!("{from:?} -> {to:?}, {len} bytes");
+                assert_eq!(counted, made.len(), "{name}");
+                assert!(bits(forked) == bits(made), "{name}: a fork differs");
+                let next = &rest[..(taps + 2 * down + 1) * from.frame_bytes()];
+                let after = bits(converting.fork().samples(next));
+                assert!(bits(advancing.fork().samples(next)) == after, "{name}");
+            }
+        }
+    }
+}

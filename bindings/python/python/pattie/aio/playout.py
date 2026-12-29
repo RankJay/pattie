@@ -15,8 +15,8 @@ class AsyncPlayout:
     """A voice agent's output for asyncio code. See ``pattie.Playout``.
 
     push() and interrupt() are plain calls: neither waits for the listeners.
-    push() converts the audio before it returns, about 0.2 s for ten minutes of
-    it, so push long audio in pieces."""
+    push() copies the audio before it returns, about 10 ms for ten minutes of a
+    model's 24 kHz PCM16; it's converted as it plays."""
 
     def __init__(self, playout: Playout) -> None:
         self._playout = playout

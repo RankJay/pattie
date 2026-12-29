@@ -166,9 +166,9 @@ fn half_a_frame_left_over_does_not_keep_a_playout_from_being_idle() {
 #[test]
 fn the_pieces_the_feeder_empties_are_handed_out_once_to_be_freed() {
     let mut queue = Queue::default();
-    queue.push(vec![1.0, 2.0]);
-    queue.push(vec![3.0]);
-    queue.push(vec![4.0, 5.0]);
+    queue.push(vec![1.0, 2.0].into());
+    queue.push(vec![3.0].into());
+    queue.push(vec![4.0, 5.0].into());
     let mut out = [0.0; 4];
 
     queue.take_to(&mut out); // empties the first two pieces, not the third
@@ -176,7 +176,8 @@ fn the_pieces_the_feeder_empties_are_handed_out_once_to_be_freed() {
     assert_eq!(out, [1.0, 2.0, 3.0, 4.0]);
     let mut other = Queue::default();
     queue.swap_spent(&mut other);
-    assert_eq!(other.spent, [vec![1.0, 2.0], vec![3.0]]);
+    let spent: Vec<_> = other.spent.iter().map(|piece| &piece.samples).collect();
+    assert_eq!(spent, [&vec![1.0, 2.0], &vec![3.0]]);
     // Handed out, not kept: the queue holds no more than what's waiting.
     other.clear();
     queue.swap_spent(&mut other);

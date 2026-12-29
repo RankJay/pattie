@@ -104,7 +104,8 @@ impl Playout {
     /// Stops the current reply: whatever is still queued is dropped, and the
     /// result says which reply listeners were hearing and how much of it.
     fn interrupt(&self, py: Python<'_>) -> PyResult<Interrupted> {
-        // It waits for a push in another thread to finish converting.
+        // It waits for a push in another thread to finish copying
+        // its audio, or converting it if it's short.
         let cut = py
             .detach(|| self.slot.long(sdk::Playout::interrupt))
             .ok_or_else(playout_closed)?;
