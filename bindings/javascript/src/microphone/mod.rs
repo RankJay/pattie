@@ -7,8 +7,10 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
+mod input;
 mod loss;
 
+use input::Input;
 use loss::LossWatch;
 
 /// What a write did: frames written, and a lost-audio warning to emit, if any.
@@ -18,58 +20,19 @@ pub struct Written {
     pub warning: Option<String>,
 }
 
-/// How a microphone turns what `write` is given into the Device's samples.
-enum Input {
-    /// Already the Device's format (float at its rate and channels): read as it
-    /// is. `tail` holds the bytes of a frame split across calls, as the
-    /// Converter would.
-    Device { tail: Vec<u8>, frame_bytes: usize },
-    /// Any other format: through the SDK's Converter.
-    Convert(sdk::Converter),
-}
-
-impl Input {
-    fn new(format: sdk::AudioFormat, device: sdk::AudioFormat) -> Result<Input> {
-        Ok(if format == device {
-            Input::Device {
-                tail: Vec::new(),
-                frame_bytes: 4 * usize::from(device.channels),
-            }
-        } else {
-            Input::Convert(sdk::Converter::new(format, device).map_err(to_js)?)
-        })
-    }
-
-    /// The Device's samples for `bytes`: whole frames only, the rest kept.
-    fn samples(&mut self, bytes: &[u8]) -> Vec<f32> {
-        match self {
-            Input::Convert(converter) => {
-                let mut converted = Vec::new();
-                converter.convert(bytes, &mut converted);
-                f32_samples(&converted)
-            }
-            Input::Device { tail, frame_bytes } => {
-                tail.extend_from_slice(bytes);
-                let whole = tail.len() / *frame_bytes * *frame_bytes;
-                let samples = f32_samples(&tail[..whole]);
-                tail.drain(..whole);
-                samples
-            }
-        }
-    }
-}
-
 /// `write`'s side of a microphone: held through a paced write, so it has its
 /// own lock, apart from the Device that the getters and `close()` need.
 struct Writing {
     /// Created by the first write, so a `playout()` can take the slot instead.
     writer: Option<sdk::Writer>,
     input: Input,
+    /// Whether the last write was aborted, which can come after it was done.
+    last: Cancelled,
 }
 
 /// What the JavaScript object and its waits share.
 struct Shared {
-    channels: usize,
+    channels: u16,
     rate: u32,
     /// What `write` takes, and a Playout's default.
     format: sdk::AudioFormat,
@@ -140,13 +103,13 @@ impl Shared {
     }
 
     /// The writer, created on first use; `CLOSED` once the microphone is.
-    fn writer<'w>(&self, writing: &'w mut Writing) -> Result<&'w mut sdk::Writer> {
+    fn writer<'w>(&self, slot: &'w mut Option<sdk::Writer>) -> Result<&'w mut sdk::Writer> {
         let device = lock(&self.device);
         let device = device.as_ref().ok_or_else(closed)?;
-        if writing.writer.is_none() {
-            writing.writer = Some(device.writer().map_err(to_js)?);
+        if slot.is_none() {
+            *slot = Some(device.writer().map_err(to_js)?);
         }
-        Ok(writing.writer.as_mut().expect("set just above"))
+        Ok(slot.as_mut().expect("set just above"))
     }
 
     /// The Device's stats, or `CLOSED`.
@@ -155,9 +118,31 @@ impl Shared {
         Ok(device.as_ref().ok_or_else(closed)?.stats())
     }
 
+    /// The writer and the input for the next write. The input starts anew, as after a
+    /// Playout's interrupt, if the last write was aborted or `anew` says one was before
+    /// it began: the rest of a frame that one ended in won't come.
+    fn begin<'w>(
+        &self,
+        writing: &'w mut Writing,
+        anew: bool,
+        cancelled: Cancelled,
+    ) -> Result<(&'w mut sdk::Writer, &'w mut Input)> {
+        let writer = self.writer(&mut writing.writer)?;
+        if std::mem::replace(&mut writing.last, cancelled).get() || anew {
+            writing.input = Input::new(self.format, device_format(self.rate, self.channels))?;
+        }
+        Ok((writer, &mut writing.input))
+    }
+
     /// A paced write of `bytes`, on the Device's thread, until done, closed or
-    /// cancelled. `asked_open`: see `Asked`.
-    fn write(&self, bytes: &[u8], cancelled: &Cancelled, asked_open: bool) -> Result<Written> {
+    /// cancelled. `anew`: see `begin`; `asked_open`: see `Asked`.
+    fn write(
+        &self,
+        bytes: &[u8],
+        anew: bool,
+        cancelled: &Cancelled,
+        asked_open: bool,
+    ) -> Result<Written> {
         let mut writing = lock(&self.writing);
         if asked_open && self.closing.load(Ordering::Acquire) {
             return Ok(Written {
@@ -165,15 +150,27 @@ impl Shared {
                 warning: None,
             });
         }
-        let samples = writing.input.samples(bytes);
-        let channels = self.channels;
-        let frames = samples.len() / channels;
+        let (writer, input) = self.begin(&mut writing, anew, cancelled.clone())?;
+        let channels = usize::from(self.channels);
+        let stopped = || self.closing.load(Ordering::Acquire) || cancelled.get();
+        // Converted a piece at a time: all of a long recording at once would
+        // keep listeners, and `close()` on the JavaScript thread, waiting for it.
+        let mut pieces = bytes.chunks(piece_bytes(self.format));
+        let mut samples = input.samples(pieces.next().unwrap_or_default());
         let before = self.stats()?;
-        let writer = self.writer(&mut writing)?;
         let mut written = 0;
-        while written < frames && !self.closing.load(Ordering::Acquire) && !cancelled.get() {
-            let rest = &samples[written * channels..];
-            written += writer.write_paced(rest, piece_end()).map_err(to_js)?;
+        loop {
+            let mut rest = samples.as_slice();
+            while !rest.is_empty() && !stopped() {
+                let frames = writer.write_paced(rest, piece_end()).map_err(to_js)?;
+                rest = &rest[frames * channels..];
+                written += frames;
+            }
+            if stopped() {
+                break;
+            }
+            let Some(piece) = pieces.next() else { break };
+            samples = input.samples(piece);
         }
         // Closed meanwhile: the write says what it managed, and close() reports
         // what's held.
@@ -188,11 +185,13 @@ impl Shared {
     }
 
     /// What fits now, without waiting; the rest is dropped as Overflow.
-    fn write_nowait(&self, bytes: &[u8]) -> Result<Written> {
+    /// `anew`: see `begin`.
+    fn write_nowait(&self, bytes: &[u8], anew: bool) -> Result<Written> {
         let mut writing = self.writing_now()?;
-        let samples = writing.input.samples(bytes);
+        let (writer, input) = self.begin(&mut writing, anew, Cancelled::of(None))?;
+        let samples = input.samples(bytes);
         let before = self.stats()?;
-        let written = self.writer(&mut writing)?.write(&samples).map_err(to_js)?;
+        let written = writer.write(&samples).map_err(to_js)?;
         let warning = self.watch.check(before, self.stats()?, "writeNowait()")?;
         Ok(Written {
             frames: u32::try_from(written).unwrap_or(u32::MAX),
@@ -207,7 +206,7 @@ impl Shared {
         if asked_open && self.closing.load(Ordering::Acquire) {
             return Ok(false);
         }
-        let writer = self.writer(&mut writing)?;
+        let writer = self.writer(&mut writing.writer)?;
         loop {
             if writer.wait_for_playout(piece_end()) {
                 return Ok(true);
@@ -244,7 +243,7 @@ impl Microphone {
         Ok(Microphone {
             id: device.id(),
             shared: Arc::new(Shared {
-                channels: usize::from(channels),
+                channels,
                 rate,
                 format,
                 watch: LossWatch::new(strict),
@@ -253,6 +252,7 @@ impl Microphone {
                 writing: Mutex::new(Writing {
                     writer: None,
                     input,
+                    last: Cancelled::of(None),
                 }),
                 device: Mutex::new(Some(device)),
                 handed: Mutex::new(None),
@@ -268,12 +268,14 @@ impl Microphone {
     }
 
     /// Writes `data` (bytes in the microphone's format) at the pace listeners
-    /// take it; resolves with how many frames went in.
+    /// take it; resolves with how many frames went in. `anew`: a write before it
+    /// was aborted before it began.
     #[napi(ts_return_type = "Promise<Written>")]
     pub fn write<'env>(
         &self,
         env: &'env Env,
         data: Uint8Array,
+        anew: bool,
         cancel: Option<&Cancel>,
     ) -> Result<Object<'env>> {
         let bytes = data.to_vec();
@@ -282,7 +284,7 @@ impl Microphone {
         self.waits.promise(
             env,
             move || {
-                let written = asked.shared.write(&bytes, &cancelled, asked.open)?;
+                let written = asked.shared.write(&bytes, anew, &cancelled, asked.open)?;
                 Ok((written, asked))
             },
             |_, (written, _asked)| Ok(written),
@@ -291,8 +293,8 @@ impl Microphone {
 
     /// Writes what fits now without waiting; the rest is dropped as Overflow.
     #[napi]
-    pub fn write_nowait(&self, data: &[u8]) -> Result<Written> {
-        self.shared.write_nowait(data)
+    pub fn write_nowait(&self, data: &[u8], anew: bool) -> Result<Written> {
+        self.shared.write_nowait(data, anew)
     }
 
     /// Resolves with true once listeners have taken everything written so far,

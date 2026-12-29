@@ -172,20 +172,23 @@ export interface WaitOptions {
 }
 
 /**
- * Runs a native call that waits, with a `Cancel` the signal cancels. The caller
- * calls `signal?.throwIfAborted()` after using the result, so what the call did
- * before the abort (a warning) isn't lost.
+ * Runs a native call that waits, with a `Cancel` the signal cancels. After using
+ * the result, check the signal (`signal?.throwIfAborted()`): what the call did before
+ * the abort (a warning) isn't lost then. `use` gets the result while `cancel` still
+ * hears of an abort: check in there if the native side must know of it too.
  */
 export async function cancellable<T>(
     signal: AbortSignal | undefined,
     run: (cancel: Native.Cancel | undefined) => Promise<T>,
+    use?: (result: T) => void,
 ): Promise<T> {
-    if (signal === undefined) return settled(() => run(undefined));
-    signal.throwIfAborted();
-    const cancel = new native.Cancel();
+    signal?.throwIfAborted();
+    const cancel = signal && new native.Cancel();
     // addAbortListener: still called if other code stops the event's propagation.
-    using _listening = addAbortListener(signal, () => cancel.cancel());
-    return await settled(() => run(cancel));
+    using _listening = signal && addAbortListener(signal, () => cancel?.cancel());
+    const result = await settled(() => run(cancel));
+    use?.(result);
+    return result;
 }
 
 /** How `#testing`'s FakeBackend hands its native Backend to a Device. */
