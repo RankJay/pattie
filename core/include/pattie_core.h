@@ -129,6 +129,15 @@ uint64_t pattie_stable_id(uint32_t kind, const uint16_t *name, uint32_t name_len
  */
 pattie_status pattie_ring_attach(pattie_ring *ring, void *memory, size_t memory_len);
 
+/*
+ * After attaching to a Ring another system side has used, as when macOS restarts
+ * its audio service (ADR 0032): takes over the counters that side published, the
+ * read ones for a Microphone, the write ones for a Speaker. The app can write them
+ * too, so a wild value may cost it audio but never moves an access outside the Ring.
+ */
+void pattie_ring_resume_read(pattie_ring *ring);
+void pattie_ring_resume_write(pattie_ring *ring);
+
 /* Samples in each of this Ring's frames (its channels), as read at attach. */
 uint32_t pattie_ring_channels(const pattie_ring *ring);
 

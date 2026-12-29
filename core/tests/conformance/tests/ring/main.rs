@@ -7,6 +7,7 @@ use pattie_conformance::ffi::*;
 mod attach;
 mod clock;
 mod multichannel;
+mod resume;
 mod skip;
 mod transfer;
 

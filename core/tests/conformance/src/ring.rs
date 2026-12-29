@@ -179,6 +179,28 @@ impl Ring {
         unsafe { pattie_ring_publish_write_clock(&mut *self.view, ns) };
     }
 
+    /// The system side of a Speaker starts over on the same memory, with counters of its own.
+    pub fn system_restarts_writing(&mut self) {
+        self.attach_again();
+        // SAFETY: `view` was just attached to `self.memory`, which lives as long as it.
+        unsafe { pattie_ring_resume_write(&mut *self.view) };
+    }
+
+    /// The system side of a Microphone starts over on the same memory.
+    pub fn system_restarts_reading(&mut self) {
+        self.attach_again();
+        // SAFETY: as in `system_restarts_writing`.
+        unsafe { pattie_ring_resume_read(&mut *self.view) };
+    }
+
+    fn attach_again(&mut self) {
+        let memory_len = self.memory.len();
+        // SAFETY: as in `attach_memory`; the old view is overwritten, and nothing else uses it.
+        let status =
+            unsafe { pattie_ring_attach(&mut *self.view, self.memory.as_mut_ptr(), memory_len) };
+        assert_eq!(status, PATTIE_OK, "attach failed");
+    }
+
     /// A recording starts: the driver drops stale Microphone audio, keeping at
     /// most `keep_frames` of the newest (ADR 0014).
     /// The driver's Gap and Overflow totals, through the core's accessor.

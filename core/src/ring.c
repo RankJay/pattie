@@ -65,6 +65,18 @@ pattie_status pattie_ring_attach(pattie_ring *ring, void *memory, size_t memory_
     return PATTIE_OK;
 }
 
+void pattie_ring_resume_read(pattie_ring *ring)
+{
+    ring->read_frames = load_acquire_u64(&ring->shared->read_frames);
+    ring->gap_frames = load_acquire_u64(&ring->shared->gap_frames);
+}
+
+void pattie_ring_resume_write(pattie_ring *ring)
+{
+    ring->write_frames = load_acquire_u64(&ring->shared->write_frames);
+    ring->overflow_frames = load_acquire_u64(&ring->shared->overflow_frames);
+}
+
 /*
  * The seqlock's writer. Every store is a release store, so each is ordered after
  * all the stores before it: a reader that sees the new pair saw `seq` go odd
