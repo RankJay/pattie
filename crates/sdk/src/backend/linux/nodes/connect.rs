@@ -139,8 +139,11 @@ impl Shared {
                 STATE_ERROR => return Err(Error::AudioServerUnavailable),
                 _ => {}
             }
+            if self.watch_state().closing {
+                return Err(Error::AudioServerUnavailable);
+            }
             // SAFETY: the loop is locked by this thread; the state callback
-            // signals it on every change.
+            // signals it on every change, and `Drop` when the node closes.
             let waited =
                 unsafe { (api.thread_loop_timed_wait)(self.thread_loop, CONNECT_TIMEOUT_SECONDS) };
             if waited != 0 {
