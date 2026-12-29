@@ -7,6 +7,7 @@
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicPtr;
 
 mod api;
 mod format_pod;
@@ -33,6 +34,13 @@ pub(super) struct StreamEvents {
 
 /// `PW_VERSION_STREAM_EVENTS`: the layout above, with `command` and `trigger_done`.
 pub(super) const STREAM_EVENTS_VERSION: u32 = 2;
+
+/// `struct spa_hook` (`spa/utils/hook.h`, six pointers): a stream's note of who listens
+/// to it. Only PipeWire reads or writes it, until the stream is destroyed; atomic only
+/// because raw pointers have no `Default`.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct Listener([AtomicPtr<c_void>; 6]);
 
 /// `struct pw_buffer`, up to the fields read here.
 #[repr(C)]
@@ -146,6 +154,13 @@ pub(super) struct Api {
     pub(super) properties_new: unsafe extern "C" fn(*const c_char, ...) -> *mut c_void,
     pub(super) properties_set:
         unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int,
+    pub(super) properties_copy: unsafe extern "C" fn(*const c_void) -> *mut c_void,
+    pub(super) properties_free: unsafe extern "C" fn(*mut c_void),
+    pub(super) context_new: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void,
+    pub(super) context_connect:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void,
+    pub(super) context_destroy: unsafe extern "C" fn(*mut c_void),
+    pub(super) core_disconnect: unsafe extern "C" fn(*mut c_void) -> c_int,
     pub(super) stream_new_simple: unsafe extern "C" fn(
         *mut c_void,
         *const c_char,
@@ -153,6 +168,11 @@ pub(super) struct Api {
         *const StreamEvents,
         *mut c_void,
     ) -> *mut c_void,
+    pub(super) stream_new:
+        unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void) -> *mut c_void,
+    pub(super) stream_add_listener:
+        unsafe extern "C" fn(*mut c_void, *mut Listener, *const StreamEvents, *mut c_void),
+    pub(super) stream_get_properties: unsafe extern "C" fn(*mut c_void) -> *const c_void,
     pub(super) stream_connect:
         unsafe extern "C" fn(*mut c_void, c_int, u32, c_int, *mut *const c_void, u32) -> c_int,
     pub(super) stream_destroy: unsafe extern "C" fn(*mut c_void),
