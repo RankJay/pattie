@@ -88,8 +88,9 @@ fn closed() -> PyErr {
 }
 
 /// `at` on Python's `time.perf_counter()` clock, in seconds. It and `Instant`
-/// read the same counter (Windows: QPC; Linux: CLOCK_MONOTONIC), so this is a
-/// shift by the distance from now, accurate to about a microsecond.
+/// read the same counter (Windows: QPC; Linux: CLOCK_MONOTONIC; macOS:
+/// CLOCK_UPTIME_RAW), so this is a shift by the distance from now, accurate to
+/// about a microsecond.
 fn perf_seconds(py: Python<'_>, at: Instant) -> PyResult<f64> {
     static PERF_COUNTER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     let perf: f64 = PERF_COUNTER

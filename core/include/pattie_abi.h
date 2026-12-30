@@ -96,7 +96,8 @@ typedef struct pattie_create_device_request {
      * The Device's doorbell (ADR 0021): an OS wait object of the app's that the
      * system's side sets after each pass over the Ring. Windows: an event handle
      * (the shell references it, with modify access, in the caller's context);
-     * Linux: an eventfd. Opaque to the core.
+     * Linux: an eventfd; macOS: a number in shared memory (ADR 0032). Opaque to
+     * the core.
      */
     uint64_t wake_event;
 } pattie_create_device_request;
@@ -139,9 +140,9 @@ typedef struct pattie_remove_device_request {
  * A side's clock (ADR 0022): after each pass the system's side (the driver,
  * PipeWire's callback) publishes "my counter was `frames` at `ns`", `ns` being
  * nanoseconds of the OS clock apps measure time with (Windows: the performance
- * counter; Linux: CLOCK_MONOTONIC). A seqlock: `seq` is odd while the pair is
- * being written; a reader retries if it saw an odd or changed `seq`. The app's
- * side never publishes one and leaves its own all zero.
+ * counter; Linux: CLOCK_MONOTONIC; macOS: CLOCK_UPTIME_RAW). A seqlock: `seq`
+ * is odd while the pair is being written; a reader retries if it saw an odd or
+ * changed `seq`. The app's side never publishes one and leaves its own all zero.
  */
 typedef struct pattie_ring_clock {
     uint64_t seq;

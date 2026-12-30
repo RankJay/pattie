@@ -13,7 +13,7 @@ class AccessDenied(Error):
     """This user may not open the driver."""
 
 class NoBackend(Error):
-    """Pattie doesn't support this OS yet."""
+    """Pattie doesn't support this OS, or this version of it, yet."""
 
 class VersionMismatch(Error):
     """The driver is too old or too new."""

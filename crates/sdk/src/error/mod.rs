@@ -26,7 +26,7 @@ pub enum Error {
     FlatpakNeedsPipeWire,
     /// This user may not open the driver (ADR 0011).
     AccessDenied,
-    /// No backend exists for this operating system yet.
+    /// No backend exists for this operating system, or for this version of it.
     NoBackend,
     /// The installed driver serves another major ABI version than this SDK (ADR 0003).
     VersionMismatch,
@@ -83,7 +83,10 @@ impl fmt::Display for Error {
                  --filesystem=xdg-run/pipewire-0:ro (finish-args in its manifest)"
             ),
             Error::AccessDenied => write!(f, "access to the Pattie driver was denied"),
-            Error::NoBackend => write!(f, "Pattie has no backend for this operating system yet"),
+            Error::NoBackend => write!(
+                f,
+                "Pattie has no backend for this operating system, or this version of it, yet"
+            ),
             Error::VersionMismatch => write!(
                 f,
                 "the installed Pattie driver is incompatible with this SDK"

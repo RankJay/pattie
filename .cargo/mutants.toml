@@ -16,6 +16,9 @@ exclude_globs = [
     "crates/sdk/src/backend/linux/**",
     "crates/sdk/src/backend/in_process/name_claim.rs",
     "crates/sdk/src/os/*/linux.rs",
+    # Likewise macOS: its tests run on the Mac jobs of ci.yml.
+    "crates/sdk/src/os/*/mac.rs",
+    "crates/sdk/src/os/doorbell/mac/**",
     # Test scaffolding (the contract suite's nodes), never shipped; coverage
     # leaves it out too.
     "crates/sdk/src/backend/fake.rs",
@@ -142,8 +145,8 @@ exclude_re = [
     # Equivalent: the default already lends nothing.
     "replace Connection::lend_ring_memory -> .* with Ok\\(None\\)",
     # Linux-only code inside shared files, not compiled on Windows where mutation
-    # runs (as backend/linux/ above): the clock's and doorbell's `linux` modules, the
-    # fallback clock, and the Linux core's setup.
-    " (linux|elsewhere)::",
+    # runs (as backend/linux/ above): the clock's and doorbell's `linux` modules, and
+    # the Linux core's setup.
+    " linux::",
     " (process_core|InProcessBackend::for_process) ->",
 ]

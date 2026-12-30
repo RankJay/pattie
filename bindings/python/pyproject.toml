@@ -50,6 +50,7 @@ config-settings = { build-args = "--features fake-backend" }
 cache-keys = [
     { file = "pyproject.toml" },
     { file = "Cargo.toml" },
+    { file = "build.rs" },
     { file = "src/**/*.rs" },
     { file = "../../crates/sdk/Cargo.toml" },
     { file = "../../crates/sdk/src/**/*.rs" },

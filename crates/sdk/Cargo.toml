@@ -23,6 +23,9 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 libloading = "0.8"
 libc = "0.2"  # eventfd and poll for the doorbell (os/doorbell/)
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"  # the clock and the doorbell (os/)
+
 [features]
 # Hidden, for tests: compiles the In-process core (the C core) outside Linux, so the
 # contract suite runs against it on every OS. Off by default: Windows app builds

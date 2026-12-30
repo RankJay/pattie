@@ -30,7 +30,7 @@ create_exception!(
     pattie,
     NoBackend,
     Error,
-    "Pattie doesn't support this OS yet."
+    "Pattie doesn't support this OS, or this version of it, yet."
 );
 create_exception!(
     pattie,

@@ -104,8 +104,8 @@ jobs:
 
   mutants:
     name: Mutation testing (cargo-mutants, slice ${{ matrix.slice }})
-    # Windows, as configured: .cargo/mutants.toml excludes the Linux-only code,
-    # which ci.yml tests on Linux.
+    # Windows, as configured: .cargo/mutants.toml excludes the Linux-only and
+    # macOS-only code, which ci.yml tests on those systems.
     #
     # All ~1,050 mutants take ~3 hours on a 20-core machine, far past one job. So
     # they're split round-robin into 14 shards, two a night (the slices), one

@@ -24,3 +24,11 @@ runs:
           sudo apt-get update -qq && sudo apt-get install -y -qq clang libclang-dev
         fi
         echo "LIBCLANG_PATH=$(dirname "$(newest)")" | tee -a "$GITHUB_ENV"
+    # It comes with clang, in Xcode and in the Command Line Tools alike.
+    - name: Point bindgen at Apple's libclang
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        dir="$(cd "$(dirname "$(xcrun --find clang)")/../lib" && pwd)"
+        test -f "$dir/libclang.dylib"
+        echo "LIBCLANG_PATH=$dir" | tee -a "$GITHUB_ENV"

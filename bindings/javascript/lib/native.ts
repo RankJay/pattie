@@ -21,7 +21,7 @@ export type PattieErrorCode =
     | 'AUDIO_SERVER_UNAVAILABLE'
     /** This user may not open the driver. */
     | 'ACCESS_DENIED'
-    /** No backend for this operating system yet. */
+    /** No backend for this operating system, or for this version of it. */
     | 'NO_BACKEND'
     /** The installed driver doesn't match this package's version. */
     | 'VERSION_MISMATCH'

@@ -1,4 +1,6 @@
 # bindgen (used by core/tests) needs libclang. Visual Studio ships one;
-# an existing LIBCLANG_PATH in your environment takes precedence.
+# an existing LIBCLANG_PATH in your environment takes precedence. Cargo can't set
+# this for one OS only: on Linux and macOS set your own, as
+# .github/actions/setup-libclang does.
 [env]
 LIBCLANG_PATH = "C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/x64/bin"

@@ -7,6 +7,7 @@ PUNICODE_STRING = "PUNICODE_STRING"  # Windows' pointer-to-UNICODE_STRING type
 Pn = "Pn"  # "PnP", Plug and Play, as Windows writes it
 BA = "BA"  # the SDDL alias for built-in administrators in the Control device's ACL
 replys = "replys"  # a test name: "the reply's own frames"
+numer = "numer"  # "numerator", a field of macOS' `mach_timebase_info`
 datas = "datas"  # PipeWire's `struct spa_buffer` field (spa/buffer/buffer.h)
 
 [files]

@@ -1,7 +1,8 @@
 //! The time a Ring's clock pair is published in (ADR 0022): nanoseconds of the
 //! clock `std::time::Instant` reads on this OS (Windows: the performance
 //! counter, as the driver reads it in the kernel; Linux: `CLOCK_MONOTONIC`, as
-//! PipeWire stamps its cycles), and its conversion to an `Instant`.
+//! PipeWire stamps its cycles; macOS: `CLOCK_UPTIME_RAW`, as Core Audio does), and
+//! its conversion to an `Instant`.
 
 use std::time::{Duration, Instant};
 
@@ -49,11 +50,11 @@ fn ticks_to_ns(ticks: u64, hz: u64) -> u64 {
 }
 
 // One file per OS, as in os/doorbell/. Mutation runs on Windows, where only `win`
-// is compiled, so .cargo/mutants.toml leaves the `linux` files out.
-#[cfg(not(any(windows, target_os = "linux")))]
-use elsewhere as os;
+// is compiled, so .cargo/mutants.toml leaves the `linux` and `mac` files out.
 #[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(target_os = "macos")]
+use mac as os;
 #[cfg(windows)]
 use win as os;
 
@@ -63,18 +64,8 @@ mod win;
 #[cfg(target_os = "linux")]
 mod linux;
 
-/// Elsewhere (no backend yet): nanoseconds since the first reading.
-#[cfg(not(any(windows, target_os = "linux")))]
-mod elsewhere {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-
-    pub(super) fn now_ns() -> u64 {
-        static START: OnceLock<Instant> = OnceLock::new();
-        let start = *START.get_or_init(Instant::now);
-        u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
-    }
-}
+#[cfg(target_os = "macos")]
+mod mac;
 
 #[cfg(all(test, not(miri)))] // reads the OS clock, which Miri can't
 mod tests {

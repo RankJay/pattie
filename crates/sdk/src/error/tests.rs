@@ -47,6 +47,13 @@ fn the_pulseaudio_error_says_what_to_switch_to() {
 }
 
 #[test]
+fn the_no_backend_error_covers_a_version_too_old() {
+    let message = Error::NoBackend.to_string();
+
+    assert!(message.contains("this version"), "{message}");
+}
+
+#[test]
 fn the_flatpak_error_names_the_permission() {
     let message = Error::FlatpakNeedsPipeWire.to_string();
 

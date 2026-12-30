@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(target_os = "macos")]
+use mac as os;
 #[cfg(windows)]
 use win as os;
 
@@ -24,7 +26,7 @@ impl Doorbell {
     }
 
     /// The value Create Device carries (`wake_event`): the event handle, or the
-    /// eventfd's number.
+    /// eventfd's number, or the address of the number macOS waits on.
     pub(crate) fn raw(&self) -> u64 {
         self.0.raw()
     }
@@ -67,6 +69,9 @@ impl DoorbellRinger {
 
 #[cfg(target_os = "linux")]
 mod linux;
+
+#[cfg(target_os = "macos")]
+mod mac;
 
 #[cfg(windows)]
 mod win;

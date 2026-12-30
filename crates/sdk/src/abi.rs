@@ -77,7 +77,7 @@ pub struct CreateDeviceRequest {
     pub ring_address: u64,
     pub ring_bytes: u64,
     /// The Device's doorbell (`os/doorbell/`): an event handle on Windows, an
-    /// eventfd on Linux.
+    /// eventfd on Linux, the address of a number in shared memory on macOS.
     pub wake_event: u64,
 }
 
